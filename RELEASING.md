@@ -27,11 +27,29 @@ update at its next start ([Updates](docs/guides/updates.md)).
    workflow stops before building.
 5. **Watch it** under *Actions* on GitHub. It lints and tests Linux and Windows
    (the SFTP tests against a real `sftp-server` on both), builds both, and only
-   when all of that passed publishes the release – about 40 minutes, most of it
-   compiling for Windows. It publishes the release with notes generated from the
-   merged pull requests – their titles are
-   what users see in the update dialog, so give PRs readable titles. Edit the
-   notes on the release page afterwards if you like.
+   when all of that passed publishes the release – about 10 minutes with the
+   dependencies from the [build cache](#build-cache), about 40 without. It
+   publishes the release with notes generated from the merged pull requests –
+   their titles are what users see in the update dialog, so give PRs readable
+   titles. Edit the notes on the release page afterwards if you like.
+
+## Build cache
+
+Most of a cold release goes into compiling the dependencies – on Windows above
+all OpenSSL, built from source twice (for the tests and for the release). A
+tag's run can only use build caches made on `main`, so the
+[Warm release cache](.github/workflows/warm-cache.yml) workflow builds them
+there: whenever `Cargo.toml`, `Cargo.lock` or the workflows change on `main`,
+and every Tuesday and Friday – GitHub deletes a cache that goes unused for a
+week, and a new stable Rust (every six weeks, on a Thursday) needs a new one.
+When nothing changed it only touches the cache and builds nothing. The release
+workflow only reads it.
+
+A release is slow again when the cache doesn't fit: tagged right after a new
+Rust came out, or before the run for changed dependencies finished. Nothing
+fails, it just takes the 40 minutes. GitHub pauses the Tuesday/Friday runs in a
+repository without any activity for 60 days; *Actions → Warm release cache*
+turns them back on.
 
 ## What a release contains
 
