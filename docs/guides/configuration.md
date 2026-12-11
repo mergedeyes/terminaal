@@ -46,6 +46,7 @@ and keeps your comments and formatting. A missing file means defaults.
 | `default_width`, `default_height` | `1000.0`, `650.0` | Window size at start |
 | `maximized` | `false` | Windows only: start maximized. Terminaal sets it whenever you maximize or restore the window |
 | `tab_bar` | `true` | Show the tab bar |
+| `integrated_title_bar` | `false` | Linux: minimize, maximize and close at the right end of the tab bar instead of the desktop's title bar. Needs `tab_bar`. See [Appearance](appearance.md#window-buttons-in-the-tab-bar) |
 | `sidebar` | `true` | Show the sidebar at start |
 | `sidebar_width` | `300.0` | |
 | `splash` | `true` | Start-up animation |

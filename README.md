@@ -219,6 +219,8 @@ files tab, over the terminal's own connection. →
 - A **COSMIC theme** that follows the desktop's colors, light/dark and accent live
 - A **see-through window**, frosted on COSMIC (and other compositors with
   `ext-background-effect`) and KDE
+- Optional **window buttons in the tab bar** instead of the desktop's title bar,
+  drawn the way COSMIC draws them – its icons, spacing and colors
 - Your choice of **console font** and **menu font**
 - **Every keyboard shortcut configurable**, several per action if you like
 - **English and German**, following your locale or set in the settings
@@ -420,6 +422,7 @@ images = true                 # programs may show images (kitty graphics protoco
 clipboard_read = "ask"        # programs reading the clipboard: "never", "ask" or "always"
 silence_secs = 15             # a terminal watched for silence is quiet after this long
 tab_bar = true
+integrated_title_bar = false  # Linux: window buttons in the tab bar, no title bar
 sidebar = true                # show the sidebar at start
 sidebar_width = 300.0
 splash = true                 # start-up animation
@@ -471,6 +474,8 @@ The [`docs/`](docs/README.md) folder goes into detail:
 **Platform**
 - Linux and Windows; no macOS
 - A see-through window needs Wayland on Linux; on X11 it stays opaque
+- Window buttons in the tab bar: Linux only, and only with the tab bar shown; the
+  window moves by the empty part of the tab bar, not above the sidebar
 - The drop-down window needs a Wayland desktop with the layer shell (not GNOME);
   on X11 it's an always-on-top window. It takes no dropped files and no input
   method (dead keys work)
@@ -573,11 +578,9 @@ The [`docs/`](docs/README.md) folder goes into detail:
 - [x] Search: number of matches, optional regex
 - [x] IBM i (AS/400) green screens: a 5250 terminal over telnet and TLS
 - [x] Install a key on a server with one click, like `ssh-copy-id`
+- [x] An integrated title bar: window buttons in the tab bar instead of the desktop's title bar
 
 </details>
-
-**Everyday comfort**
-- [ ] An integrated title bar: window buttons in the tab bar instead of the desktop's title bar
 
 **SSH**
 - [ ] Folders and tags for hosts, search in the sidebar

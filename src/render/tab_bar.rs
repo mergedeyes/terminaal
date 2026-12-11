@@ -1,6 +1,8 @@
 //! The tab bar across the top of the console: a sidebar toggle, one
 //! clickable tab per terminal session, a close button on the
-//! active/hovered tab and a "+" button to open a new one.
+//! active/hovered tab and a "+" button to open a new one -- and, without
+//! the desktop's title bar, the window buttons at its right end
+//! (`render::window_buttons`).
 //!
 //! Split into two halves that share one [`TabBarLayout`]:
 //!
@@ -23,6 +25,7 @@ use crate::render::label::{Labels, Rect};
 use crate::render::palette::to_linear;
 use crate::render::quad::QuadInstance;
 use crate::render::text::{CellMetrics, TextRendererState};
+use crate::render::window_buttons::{ButtonsLayout, WindowButton};
 use crate::theme::{UiColors, mix};
 
 /// Widest a single tab gets, in cells; tabs shrink below this once
@@ -34,7 +37,7 @@ const MIN_CLOSE_TAB_CELLS: f32 = 8.0;
 
 /// A solid quad covering `rect`.
 fn quad(rect: Rect, color: Rgb) -> QuadInstance {
-    QuadInstance { offset: [rect.x, rect.y], size: [rect.w, rect.h], color: to_linear(color, 1.0) }
+    QuadInstance { offset: [rect.x, rect.y], size: [rect.w, rect.h], color: to_linear(color, 1.0), radius: 0.0 }
 }
 
 /// `rect` with the part `cover` lies over cut away: whichever side of it
@@ -61,6 +64,8 @@ pub enum TabBarHit {
     Tab(usize),
     Close(usize),
     NewTab,
+    /// Minimize, maximize or close the window.
+    Window(WindowButton),
 }
 
 /// What the bar shows this frame besides the tabs themselves.
@@ -110,9 +115,15 @@ pub struct TabSlot {
 
 pub struct TabBarLayout {
     pub height: f32,
+    /// How tall the bar is for its text alone: the size of the sidebar
+    /// toggle and "+", which stay that way in a taller bar.
+    control: f32,
     pub toggle: Rect,
     pub tabs: Vec<TabSlot>,
     pub new_tab: Rect,
+    /// The window buttons at the right end, without the desktop's title
+    /// bar.
+    pub buttons: Option<ButtonsLayout>,
     /// The bar spans `left..right` -- everything right of the sidebar.
     left: f32,
     right: f32,
@@ -131,14 +142,41 @@ pub fn bar_height(cell: CellMetrics, scale_factor: f32) -> f32 {
 impl TabBarLayout {
     /// `left` is where the bar starts (the sidebar's right edge, or 0).
     pub fn compute(tab_count: usize, left: f32, window_width: f32, cell: CellMetrics, scale_factor: f32) -> Self {
-        let height = bar_height(cell, scale_factor);
+        Self::within(tab_count, left, window_width, bar_height(cell, scale_factor), None, cell, scale_factor)
+    }
+
+    /// The bar `height` high with the window buttons at its right end:
+    /// the tabs end before them.
+    pub fn with_buttons(
+        tab_count: usize,
+        left: f32,
+        window_width: f32,
+        height: f32,
+        buttons: ButtonsLayout,
+        cell: CellMetrics,
+        scale_factor: f32,
+    ) -> Self {
+        Self::within(tab_count, left, window_width, height, Some(buttons), cell, scale_factor)
+    }
+
+    fn within(
+        tab_count: usize,
+        left: f32,
+        window_width: f32,
+        height: f32,
+        buttons: Option<ButtonsLayout>,
+        cell: CellMetrics,
+        scale_factor: f32,
+    ) -> Self {
+        let control = bar_height(cell, scale_factor).min(height);
         let label_pad = (cell.width * 1.2).round();
-        let button_w = height;
+        let button_w = control;
+        let content_right = buttons.as_ref().map_or(window_width, |buttons| buttons.left.min(window_width));
 
         let toggle = Rect { x: left, y: 0.0, w: button_w, h: height };
         let tabs_left = left + button_w;
         let max_tab_w = (cell.width * MAX_TAB_CELLS).round();
-        let avail = (window_width - tabs_left - button_w).max(0.0);
+        let avail = (content_right - tabs_left - button_w).max(0.0);
         let tab_w = if tab_count == 0 { 0.0 } else { (avail / tab_count as f32).floor().min(max_tab_w) };
 
         let close_size = cell.height.round();
@@ -159,9 +197,11 @@ impl TabBarLayout {
 
         Self {
             height,
+            control,
             toggle,
             tabs,
             new_tab,
+            buttons,
             left,
             right: window_width,
             px: scale_factor.round().max(1.0),
@@ -191,6 +231,9 @@ impl TabBarLayout {
     pub fn hit_test(&self, x: f32, y: f32) -> Option<TabBarHit> {
         if y < 0.0 || y >= self.height {
             return None;
+        }
+        if let Some(button) = self.buttons.as_ref().and_then(|buttons| buttons.hit_test(x, y)) {
+            return Some(TabBarHit::Window(button));
         }
         if self.toggle.contains(x, y) {
             return Some(TabBarHit::ToggleSidebar);
@@ -248,6 +291,7 @@ impl TabBar {
                 offset: [rect.x, rect.y],
                 size: [rect.w, rect.h],
                 color: to_linear(color, opacity),
+                radius: 0.0,
             }
         };
         let (fill, fill_active) = (fill_at(self.ui_opacity), fill_at(self.opacity));
@@ -276,7 +320,10 @@ impl TabBar {
             quads.push(quad(Rect { x: x0, y: h - px, w: x1 - x0, h: px }, c.border));
         }
 
-        let sep_h = (h * 0.5).round();
+        // The toggle, "+" and separators are sized for the text, also in a
+        // bar made taller for the window buttons.
+        let ch = layout.control;
+        let sep_h = (ch * 0.5).round();
         let separator = |x: f32| quad(Rect { x: x - px, y: ((h - sep_h) * 0.5).round(), w: px, h: sep_h }, c.border);
 
         // Sidebar toggle: a hamburger icon drawn from three quads, so it
@@ -286,7 +333,7 @@ impl TabBar {
         if toggle_hovered {
             quads.push(fill(Rect { h: h - px, ..t }, c.hover));
         }
-        let (line_w, gap, thick) = ((h * 0.4).round(), (h * 0.14).round(), px.max((h * 0.05).round()));
+        let (line_w, gap, thick) = ((ch * 0.4).round(), (ch * 0.14).round(), px.max((ch * 0.05).round()));
         let line_x = (t.x + (t.w - line_w) * 0.5).round();
         let line_y = (t.y + (h - thick) * 0.5).round();
         for dy in [-gap, 0.0, gap] {

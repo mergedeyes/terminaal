@@ -106,6 +106,7 @@ impl SearchBar {
             offset: [rect.x, rect.y],
             size: [rect.w, rect.h],
             color: to_linear(color, 1.0),
+            radius: 0.0,
         };
         quads.push(solid(rect, c.border_strong));
         quads.push(solid(Rect { x: x + px, y: y + px, w: w - 2.0 * px, h: h - 2.0 * px }, c.background));

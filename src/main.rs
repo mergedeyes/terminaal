@@ -9,6 +9,7 @@ mod commands;
 mod config;
 mod gpu;
 mod i18n;
+mod icon_theme;
 mod input;
 mod panes;
 mod platform;

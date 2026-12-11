@@ -1,4 +1,5 @@
-//! Solid-color instanced quads: cell backgrounds and the cursor block.
+//! Solid-color instanced quads: cell backgrounds and the cursor block,
+//! optionally with rounded corners (the window buttons' backgrounds).
 //!
 //! A single unit square is instanced once per rectangle we need to draw
 //! this frame; all the position/size/color variation lives in per-instance
@@ -32,6 +33,9 @@ pub struct QuadInstance {
     pub offset: [f32; 2],
     pub size: [f32; 2],
     pub color: [f32; 4],
+    /// Corner radius in physical pixels, at most half the shorter side;
+    /// 0 for a sharp rectangle.
+    pub radius: f32,
 }
 
 #[repr(C)]
@@ -122,7 +126,7 @@ impl QuadRenderer {
                     Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<QuadInstance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x4],
+                        attributes: &wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x4, 4 => Float32],
                     }),
                 ],
             },

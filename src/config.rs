@@ -84,6 +84,10 @@ pub struct Config {
     pub silence_secs: u64,
     /// Show the clickable tab bar along the top of the window.
     pub tab_bar: bool,
+    /// No title bar from the desktop: minimize, maximize and close sit at
+    /// the right end of the tab bar, as in COSMIC's own windows. Needs the
+    /// tab bar; not on Windows.
+    pub integrated_title_bar: bool,
     /// Shell new tabs start with, e.g. `/usr/bin/fish`. Unset: `$SHELL`.
     pub shell: Option<PathBuf>,
     /// Show the sidebar on startup (toggle with Ctrl+Shift+B).
@@ -219,6 +223,7 @@ impl Default for Config {
             notify_after_secs: 10,
             silence_secs: 15,
             tab_bar: true,
+            integrated_title_bar: false,
             shell: None,
             sidebar: true,
             sidebar_width: 300.0,
@@ -509,6 +514,7 @@ impl Config {
             Setting::NotifyAfter(secs) => self.notify_after_secs = secs,
             Setting::SilenceAfter(secs) => self.silence_secs = secs.max(1),
             Setting::TabBar(on) => self.tab_bar = on,
+            Setting::IntegratedTitleBar(on) => self.integrated_title_bar = on,
             Setting::Sidebar(on) => self.sidebar = on,
             Setting::SidebarWidth(width) => self.sidebar_width = width,
             Setting::Splash(on) => self.splash = on,
@@ -583,6 +589,7 @@ pub enum Setting {
     /// Seconds without output a watched terminal counts as quiet after.
     SilenceAfter(u64),
     TabBar(bool),
+    IntegratedTitleBar(bool),
     /// Show the sidebar at start.
     Sidebar(bool),
     SidebarWidth(f32),
@@ -634,6 +641,7 @@ impl Setting {
             Self::NotifyAfter(secs) => set_value(doc, "notify_after_secs", int(secs)),
             Self::SilenceAfter(secs) => set_value(doc, "silence_secs", int(secs)),
             Self::TabBar(on) => set_value(doc, "tab_bar", on),
+            Self::IntegratedTitleBar(on) => set_value(doc, "integrated_title_bar", on),
             Self::Sidebar(on) => set_value(doc, "sidebar", on),
             Self::SidebarWidth(width) => set_value(doc, "sidebar_width", float(width.into())),
             Self::Splash(on) => set_value(doc, "splash", on),
@@ -777,6 +785,7 @@ mod tests {
             Setting::ScrollbackLines(20_000),
             Setting::WindowSize { width: 1200.4, height: 700.0 },
             Setting::TabBar(false),
+            Setting::IntegratedTitleBar(true),
             Setting::CursorBlinkInterval(450),
             Setting::Notifications(false),
             Setting::NotifyAfter(30),
@@ -814,6 +823,7 @@ mod tests {
         assert_eq!(config.scrollback_lines, 20_000);
         assert_eq!((config.default_width, config.default_height), (1200.0, 700.0));
         assert!(!config.tab_bar);
+        assert!(config.integrated_title_bar);
         assert_eq!(config.cursor_blink_interval_ms, 450);
         assert!(!config.notifications);
         assert_eq!(config.notify_after_secs, 30);

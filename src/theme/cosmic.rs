@@ -1,13 +1,21 @@
 //! The "COSMIC" theme: colors taken from the COSMIC desktop's own theme,
 //! following its dark/light mode. COSMIC keeps one RON file per key under
-//! `~/.config/cosmic/com.system76.CosmicTheme.{Mode,Dark,Light}/v1/`, with
+//! `~/.config/cosmic/com.system76.CosmicTheme.{Mode,Dark,Light}/vN/`, with
 //! the system's defaults under `/usr/share/cosmic` for every key the user
-//! never changed. [`watch`] notices when the desktop's theme changes.
+//! never changed. The theme is at version 2 since COSMIC's first release
+//! (colors as `"#RRGGBBAA"`); older systems only have version 1 (colors as
+//! `(red: …)` structs), and a `v1` folder from back then stays around
+//! after the update, no longer read. [`watch`] notices when the desktop's
+//! theme changes.
 //!
 //! The console gets COSMIC's window background and text, its palette's
 //! accent colors as the ANSI colors and its neutrals as black/white; the
 //! chrome gets the "primary" container (as COSMIC's own navigation bars
 //! do) and the accent color.
+//!
+//! [`header`] reads how COSMIC draws the buttons in a window's header bar
+//! (`com.system76.CosmicTk` plus the theme), for the window buttons in the
+//! tab bar.
 
 #[cfg(unix)]
 use std::ffi::CString;
@@ -28,6 +36,10 @@ pub const NAME: &str = "COSMIC";
 const MODE: &str = "com.system76.CosmicTheme.Mode";
 const DARK: &str = "com.system76.CosmicTheme.Dark";
 const LIGHT: &str = "com.system76.CosmicTheme.Light";
+/// The toolkit's settings: header bar buttons and density, icon theme.
+const TOOLKIT: &str = "com.system76.CosmicTk";
+/// The versions of a component's settings Terminaal knows, newest first.
+const VERSIONS: [&str; 2] = ["v2", "v1"];
 
 /// A change to the theme usually touches many files at once; [`watch`]
 /// waits until none has changed for this long.
@@ -59,12 +71,23 @@ impl Roots {
     }
 
     /// One key's value: the user's if it's there and readable, else the
-    /// system default.
+    /// system default -- both of the newest version there is of
+    /// `component`, the one COSMIC reads.
     fn read(&self, component: &str, key: &str) -> Option<Value> {
+        let version = self.version(component);
         self.user.iter().chain(&self.system).find_map(|root| {
-            let text = std::fs::read_to_string(root.join(component).join("v1").join(key)).ok()?;
+            let text = std::fs::read_to_string(root.join(component).join(version).join(key)).ok()?;
             Value::parse(&text)
         })
+    }
+
+    /// The newest version of `component`'s settings, the user's or the
+    /// system's.
+    fn version(&self, component: &str) -> &'static str {
+        VERSIONS
+            .into_iter()
+            .find(|version| self.user.iter().chain(&self.system).any(|root| root.join(component).join(version).is_dir()))
+            .unwrap_or(VERSIONS[VERSIONS.len() - 1])
     }
 }
 
@@ -88,6 +111,13 @@ fn build(roots: &Roots, component: &str) -> Result<Theme, String> {
     let bg = color(&background, "background", "base")?;
     let fg = color(&background, "background", "on")?;
     let (panel, panel_alpha) = primary.rgba("base").ok_or("primary → base")?;
+    // Version 2 keeps frosted glass apart: how see-through the panels are
+    // is in the transparent variant.
+    let frosted = roots.read(component, "frosted_windows").and_then(|value| value.as_bool()).unwrap_or(false);
+    let panel_alpha = match roots.read(component, "transparent_primary").and_then(|value| value.rgba("base")) {
+        Some((_, alpha)) if frosted => alpha,
+        _ => panel_alpha,
+    };
     let panel_text = color(&primary, "primary", "on")?;
     let (divider, divider_alpha) = primary.rgba("divider").ok_or("primary → divider")?;
     let accent = color(&accent, "accent", "base")?;
@@ -157,15 +187,145 @@ fn luminance(Rgb { r, g, b }: Rgb) -> f32 {
     0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
 }
 
-/// Call `changed` whenever the desktop's theme changes. Runs a thread
+/// How COSMIC draws the window buttons of a header bar, as libcosmic's
+/// `header_bar` does (checked against libcosmic `d922ac3`, the one in
+/// cosmic-comp 1.6.0). Sizes are logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Header {
+    /// Settings → Desktop → Windows: "Show minimize button".
+    pub minimize: bool,
+    /// "Show maximize button".
+    pub maximize: bool,
+    /// Header bars in the compact density (`header_size`): less padding.
+    pub compact: bool,
+    /// The icon theme (Settings → Appearance → Icons).
+    pub icon_theme: String,
+    /// Gap between the buttons: the theme's `space_xxs`.
+    pub spacing: f32,
+    /// Corner radius of a button's background: the theme's `radius_xl`
+    /// (160 = round, the default style).
+    pub radius: f32,
+    /// The theme's colors for them; with the theme "COSMIC" only, other
+    /// themes bring their own.
+    pub colors: Option<HeaderColors>,
+}
+
+impl Default for Header {
+    /// libcosmic's defaults: everything shown, standard density, the
+    /// "Cosmic" icons, round buttons.
+    fn default() -> Self {
+        Self {
+            minimize: true,
+            maximize: true,
+            compact: false,
+            icon_theme: "Cosmic".to_string(),
+            spacing: 8.0,
+            radius: 160.0,
+            colors: None,
+        }
+    }
+}
+
+/// The colors of the window buttons, sRGB with alpha where COSMIC has one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeaderColors {
+    /// Icons while the window has the focus: the accent text color.
+    pub icon: Rgb,
+    /// Icons while it hasn't: between text and background.
+    pub icon_unfocused: Rgb,
+    /// A button's background under the pointer.
+    pub hover: (Rgb, f32),
+    /// And while it's pressed.
+    pub pressed: (Rgb, f32),
+}
+
+/// How COSMIC's header bars look right now. Anything missing or
+/// unreadable keeps libcosmic's default -- COSMIC adds and moves keys
+/// between versions, and an older one may lack what a newer one writes.
+pub fn header(roots: &Roots) -> Header {
+    let mut header = Header::default();
+    let toolkit = |key: &str| roots.read(TOOLKIT, key);
+    if let Some(show) = toolkit("show_minimize").and_then(|value| value.as_bool()) {
+        header.minimize = show;
+    }
+    if let Some(show) = toolkit("show_maximize").and_then(|value| value.as_bool()) {
+        header.maximize = show;
+    }
+    if let Some(Value::Ident(density)) = toolkit("header_size") {
+        header.compact = density == "Compact";
+    }
+    let dark = roots.read(MODE, "is_dark").and_then(|value| value.as_bool()).unwrap_or(true);
+    let component = if dark { DARK } else { LIGHT };
+    let theme = |key: &str| roots.read(component, key);
+    // Current COSMIC keeps the icon theme in the theme (its system
+    // default included); before, in the toolkit's settings, where an old
+    // value stays behind unread.
+    let text = |value: Option<Value>| match value {
+        Some(Value::Text(text)) if !text.is_empty() => Some(text),
+        _ => None,
+    };
+    if let Some(icons) = text(theme("icon_theme")).or_else(|| text(toolkit("icon_theme"))) {
+        header.icon_theme = icons;
+    }
+    if let Some(space) = theme("spacing").and_then(|value| value.get("space_xxs")?.as_number()) {
+        header.spacing = space.max(0.0) as f32;
+    }
+    if let Some(radius) = theme("corner_radii").and_then(|value| match value.get("radius_xl")? {
+        Value::Items(corners) => corners.first()?.as_number(),
+        _ => None,
+    }) {
+        header.radius = radius.max(0.0) as f32;
+    }
+    header.colors = header_colors(roots, component);
+    header
+}
+
+/// The window buttons' colors in `component`'s theme, as libcosmic picks
+/// them: icons in the accent text color, or -- without the focus -- the
+/// component text color halfway to the background; backgrounds from the
+/// icon button's states.
+fn header_colors(roots: &Roots, component: &str) -> Option<HeaderColors> {
+    let theme = |key: &str| roots.read(component, key);
+    // With frosted windows, libcosmic takes the see-through variant.
+    let frosted = theme("frosted_windows").and_then(|value| value.as_bool()).unwrap_or(false);
+    let background = frosted.then(|| theme("transparent_background")).flatten().or_else(|| theme("background"))?;
+    let (base, _) = background.rgba("base")?;
+    let (on, _) = background.rgba("component.on").or_else(|| background.rgba("on"))?;
+    let icon_button = theme("icon_button")?;
+    // `accent_text` is `None` unless the user picked one: then the accent.
+    let icon = match theme("accent_text") {
+        Some(Value::Items(items)) => items.first().and_then(Value::color),
+        _ => None,
+    }
+    .or_else(|| theme("accent")?.rgba("base"))?
+    .0;
+    Some(HeaderColors {
+        icon,
+        icon_unfocused: mix(base, on, 0.5),
+        hover: icon_button.rgba("hover")?,
+        pressed: icon_button.rgba("pressed")?,
+    })
+}
+
+/// Call `changed` whenever the desktop's theme (or its header bar
+/// settings, [`header`]) changes. Runs a thread
 /// blocked on inotify, so a quiet desktop costs nothing; `changed` comes
 /// once a change has settled ([`SETTLE_MS`]). No thread without a COSMIC
 /// theme folder to watch.
 #[cfg(unix)]
 pub fn watch(roots: &Roots, changed: impl Fn() + Send + 'static) {
     let Some(user) = &roots.user else { return };
-    let dirs: Vec<PathBuf> =
-        [MODE, DARK, LIGHT].iter().map(|component| user.join(component).join("v1")).filter(|dir| dir.is_dir()).collect();
+    // Each version: the newest may appear only once the user changes
+    // something; a new folder shows up in the component's.
+    let dirs: Vec<PathBuf> = [MODE, DARK, LIGHT, TOOLKIT]
+        .iter()
+        .flat_map(|component| {
+            let component = user.join(component);
+            let versions = VERSIONS.map(|version| component.join(version));
+            versions.into_iter().chain(std::iter::once(component))
+        })
+        .filter(|dir| dir.is_dir())
+        .collect();
     if dirs.is_empty() {
         return;
     }
@@ -286,12 +446,33 @@ impl Value {
     /// The `(red, green, blue, alpha)` struct at `path`: channels from 0 to
     /// 1, sRGB.
     fn rgba(&self, path: &str) -> Option<(Rgb, f32)> {
-        let color = self.get(path)?;
+        self.get(path)?.color()
+    }
+
+    /// This value as a color: `"#RRGGBB[AA]"` or a `(red, green, blue,
+    /// alpha)` struct.
+    fn color(&self) -> Option<(Rgb, f32)> {
+        if let Value::Text(text) = self {
+            return hex_color(text);
+        }
+        let color = self;
         let channel = |key: &str| color.get(key)?.as_number();
         let byte = |key: &str| channel(key).map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
         let alpha = channel("alpha").unwrap_or(1.0).clamp(0.0, 1.0) as f32;
         Some((Rgb { r: byte("red")?, g: byte("green")?, b: byte("blue")? }, alpha))
     }
+}
+
+/// `#RRGGBB` or `#RRGGBBAA`.
+fn hex_color(text: &str) -> Option<(Rgb, f32)> {
+    let hex = text.strip_prefix('#')?;
+    let byte = |at: usize| hex.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok());
+    let alpha = match hex.len() {
+        6 => 1.0,
+        8 => f32::from(byte(6)?) / 255.0,
+        _ => return None,
+    };
+    Some((Rgb { r: byte(0)?, g: byte(2)?, b: byte(4)? }, alpha))
 }
 
 struct Parser<'a> {
@@ -450,9 +631,106 @@ mod tests {
     }
 
     fn write(root: &Path, component: &str, key: &str, text: &str) {
-        let dir = root.join(component).join("v1");
+        write_in(root, component, "v1", key, text);
+    }
+
+    fn write_in(root: &Path, component: &str, version: &str, key: &str, text: &str) {
+        let dir = root.join(component).join(version);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(key), text).unwrap();
+    }
+
+    /// A container in version 2's format: hex colors.
+    fn container_v2(base: &str, on: &str) -> String {
+        format!(
+            "(\n    base: \"{base}\",\n    component: (base: \"#45272AFF\", hover: \"#583D3FFF\", pressed: \"#6A5354FF\", on: \"#E0E0E0FF\"),\n    divider: \"#584244FF\",\n    on: \"{on}\",\n)"
+        )
+    }
+
+    #[test]
+    fn reads_hex_colors() {
+        assert_eq!(hex_color("#2E1315FF"), Some((Rgb { r: 0x2e, g: 0x13, b: 0x15 }, 1.0)));
+        assert_eq!(hex_color("#785A6033"), Some((Rgb { r: 0x78, g: 0x5a, b: 0x60 }, 0.2)));
+        assert_eq!(hex_color("#A47694"), Some((Rgb { r: 0xa4, g: 0x76, b: 0x94 }, 1.0)));
+        assert_eq!(hex_color("A47694"), None);
+        assert_eq!(hex_color("#A4769"), None);
+        assert_eq!(hex_color("#GG7694"), None);
+    }
+
+    #[test]
+    fn the_newest_version_wins_over_one_left_behind() {
+        let (user, system) = (temp("v2-user"), temp("v2-system"));
+        // An old v1 from before the update, never read again.
+        write(&user, DARK, "background", &container(0.15, 0.9));
+        write(&user, DARK, "accent", &format!("(base: {})", color(0.5)));
+        // The system's defaults and the user's current theme in v2.
+        write_in(&system, DARK, "v2", "background", &container_v2("#000000FF", "#FFFFFFFF"));
+        write_in(&system, DARK, "v2", "primary", &container_v2("#111111FF", "#FFFFFFFF"));
+        write_in(&system, DARK, "v2", "accent", "(base: \"#63D0DFFF\")");
+        // Either color format reads.
+        write_in(&system, DARK, "v2", "palette", &palette(false));
+        write_in(&user, DARK, "v2", "background", &container_v2("#2E1315FF", "#FFFFFFFF"));
+        write_in(&user, DARK, "v2", "accent", "(base: \"#A47694FF\")");
+        let roots = Roots { user: Some(user.clone()), system: vec![system.clone()] };
+
+        let theme = load(&roots).unwrap().unwrap();
+        assert_eq!(theme.terminal.background, Rgb { r: 0x2e, g: 0x13, b: 0x15 });
+        assert_eq!(theme.ui.accent, Rgb { r: 0xa4, g: 0x76, b: 0x94 });
+        // Not in the user's v2: the system's v2, not the user's old v1.
+        assert_eq!(theme.ui.background, Rgb { r: 0x11, g: 0x11, b: 0x11 });
+        assert_eq!(theme.ui.opacity, Some(1.0));
+        // Frosted windows: the panels as see-through as the transparent
+        // variant.
+        write_in(&user, DARK, "v2", "transparent_primary", &container_v2("#1111117A", "#FFFFFFFF"));
+        assert_eq!(load(&roots).unwrap().unwrap().ui.opacity, Some(1.0));
+        write_in(&user, DARK, "v2", "frosted_windows", "true");
+        assert_eq!(load(&roots).unwrap().unwrap().ui.opacity, Some(122.0 / 255.0));
+        std::fs::remove_dir_all(&user).unwrap();
+        std::fs::remove_dir_all(&system).unwrap();
+    }
+
+    #[test]
+    fn header_follows_cosmic() {
+        let (user, system) = (temp("header-user"), temp("header-system"));
+        let roots = Roots { user: Some(user.clone()), system: vec![system.clone()] };
+        // Nothing there: libcosmic's defaults.
+        assert_eq!(header(&roots), Header::default());
+
+        write(&user, TOOLKIT, "show_minimize", "false\n");
+        write(&user, TOOLKIT, "header_size", "Compact\n");
+        write(&user, TOOLKIT, "icon_theme", "\"breeze-dark\"\n");
+        write_in(&user, DARK, "v2", "spacing", "(space_none: 4, space_xxxs: 8, space_xxs: 12, space_xs: 16)");
+        write_in(&user, DARK, "v2", "corner_radii", "(radius_0: (0.0, 0.0, 0.0, 0.0), radius_xl: (8.0, 8.0, 8.0, 8.0))");
+        let header = header(&roots);
+        assert!(!header.minimize);
+        assert!(header.maximize);
+        assert!(header.compact);
+        assert_eq!((header.spacing, header.radius), (12.0, 8.0));
+        // Before COSMIC kept it in the theme: the toolkit's.
+        assert_eq!(header.icon_theme, "breeze-dark");
+        assert_eq!(header.colors, None);
+
+        // Now in the theme, with a system default: that one, the toolkit's
+        // is left over from before.
+        write_in(&system, DARK, "v2", "icon_theme", "\"Cosmic\"");
+        assert_eq!(crate::theme::cosmic::header(&roots).icon_theme, "Cosmic");
+        write_in(&user, DARK, "v2", "icon_theme", "\"Papirus\"");
+        assert_eq!(crate::theme::cosmic::header(&roots).icon_theme, "Papirus");
+
+        // Colors: icons in the accent text color, or the accent without
+        // one; unfocused halfway between component text and background.
+        write_in(&user, DARK, "v2", "background", &container_v2("#000000FF", "#FFFFFFFF"));
+        write_in(&user, DARK, "v2", "accent", "(base: \"#A47694FF\")");
+        write_in(&user, DARK, "v2", "accent_text", "None");
+        write_in(&user, DARK, "v2", "icon_button", "(base: \"#00000000\", hover: \"#785A6033\", pressed: \"#250E1480\")");
+        let colors = crate::theme::cosmic::header(&roots).colors.unwrap();
+        assert_eq!(colors.icon, Rgb { r: 0xa4, g: 0x76, b: 0x94 });
+        assert_eq!(colors.icon_unfocused, mix(Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 0xe0, g: 0xe0, b: 0xe0 }, 0.5));
+        assert_eq!(colors.hover, (Rgb { r: 0x78, g: 0x5a, b: 0x60 }, 0.2));
+        write_in(&user, DARK, "v2", "accent_text", "Some(\"#DAA8C8FF\")");
+        assert_eq!(crate::theme::cosmic::header(&roots).colors.unwrap().icon, Rgb { r: 0xda, g: 0xa8, b: 0xc8 });
+        std::fs::remove_dir_all(&user).unwrap();
+        std::fs::remove_dir_all(&system).unwrap();
     }
 
     fn temp(name: &str) -> PathBuf {

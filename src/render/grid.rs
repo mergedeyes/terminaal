@@ -238,6 +238,7 @@ pub fn build_frame<T: EventListener>(
                 offset: [origin_x + col as f32 * cell_w, origin_y + row as f32 * cell_h],
                 size: [cell_w, cell_h],
                 color: to_linear(bg, 1.0),
+                radius: 0.0,
             });
         }
 
@@ -250,6 +251,7 @@ pub fn build_frame<T: EventListener>(
                 offset: [origin_x + col as f32 * cell_w, origin_y + (row + 1) as f32 * cell_h - thickness - lift],
                 size: [cell_w, thickness],
                 color: to_linear(color, 1.0),
+                radius: 0.0,
             });
         };
         if search.link.is_some_and(|link| link.contains(&point))
@@ -292,7 +294,7 @@ pub fn build_frame<T: EventListener>(
             let cursor_color = palette.named(NamedColor::Cursor);
             let (x, y) = (origin_x + cursor_col as f32 * cell_w, origin_y + cursor_row as f32 * cell_h);
             if cursor == CursorStyle::Block {
-                quads.push(QuadInstance { offset: [x, y], size: [cell_w, cell_h], color: to_linear(cursor_color, 0.55) });
+                quads.push(QuadInstance { offset: [x, y], size: [cell_w, cell_h], color: to_linear(cursor_color, 0.55), radius: 0.0 });
             } else {
                 let t = (cell_h / 16.0).round().max(1.0);
                 let color = to_linear(cursor_color, 1.0);
@@ -302,7 +304,7 @@ pub fn build_frame<T: EventListener>(
                     ([x, y], [t, cell_h]),
                     ([x + cell_w - t, y], [t, cell_h]),
                 ] {
-                    quads.push(QuadInstance { offset, size, color });
+                    quads.push(QuadInstance { offset, size, color, radius: 0.0 });
                 }
             }
         }

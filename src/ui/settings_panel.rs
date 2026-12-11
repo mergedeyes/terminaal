@@ -206,6 +206,17 @@ impl SettingsPanel {
         ui.add_space(4.0);
         let moved = checkbox(ui, t!("settings-tab-bar"), "tab_bar", config.tab_bar);
         change(actions, moved.map(|_| true), Setting::TabBar(moved.unwrap_or(config.tab_bar)));
+        // Windows keeps its own title bar (snap layouts on maximize).
+        if cfg!(not(windows)) {
+            let on = config.integrated_title_bar;
+            let moved = ui
+                .add_enabled_ui(config.tab_bar, |ui| {
+                    checkbox(ui, t!("settings-integrated-title-bar"), "integrated_title_bar", on)
+                })
+                .inner;
+            change(actions, moved.map(|_| true), Setting::IntegratedTitleBar(moved.unwrap_or(on)));
+            ui.label(weak(t!("settings-integrated-title-bar-hint")).size(11.0));
+        }
 
         ui.add_space(SECTION_GAP);
         section_title(ui, &t!("settings-cursor"));

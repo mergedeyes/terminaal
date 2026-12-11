@@ -29,7 +29,7 @@ use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey};
 use winit::platform::wayland::WindowAttributesExtWayland;
 #[cfg(unix)]
 use winit::platform::x11::WindowAttributesExtX11;
-use winit::window::{CursorIcon, Icon, UserAttentionType, Window, WindowId};
+use winit::window::{CursorIcon, Icon, ResizeDirection, UserAttentionType, Window, WindowId};
 
 /// Wayland app_id and X11 WM_CLASS; a desktop entry named
 /// `terminaal.desktop` gets matched to the window through it.
@@ -78,7 +78,8 @@ use crate::render::scrollbar::{self, Scrollbar};
 use crate::render::search_bar::{SearchBar, SearchBarView};
 use crate::render::tab_bar::{self, Activity, TabBar, TabBarHit, TabBarLayout, TabLook};
 use crate::render::text::{CellMetrics, FontFamilies, TextRendererState};
-use crate::theme::{Theme, Themes};
+use crate::render::window_buttons::{self, ButtonsLayout, ButtonsState, WindowButton, WindowButtons};
+use crate::theme::{Source, Theme, Themes};
 use crate::ui::theme::FontFace;
 use crate::blur::Blur;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -687,7 +688,16 @@ enum Drag {
     /// The scrollbar thumb of the pane with this id, held `grab` pixels
     /// below its top edge.
     Scrollbar { pane: usize, grab: f32 },
+    /// A window button, held down: it acts when let go over it.
+    WindowButton(WindowButton),
+    /// Pressed on the empty part of the tab bar, here: moving on hands
+    /// the window to the compositor to move it.
+    Window { x: f64, y: f64 },
 }
+
+/// How far the pointer moves on the empty tab bar before that's moving
+/// the window rather than clicking (double-clicking) it, logical pixels.
+const WINDOW_DRAG_SLOP: f64 = 4.0;
 
 /// Where the item at `index` ends up once the one at `from` is taken
 /// out of the list and put back in at `to`.
@@ -756,6 +766,18 @@ struct AppState {
     tab_bar_height: f32,
     /// Tab-bar element under the mouse, for hover highlighting.
     hovered: Option<TabBarHit>,
+    /// Minimize, maximize and close at the end of the tab bar, without
+    /// the desktop's title bar (`integrated_title_bar`).
+    window_buttons: WindowButtons,
+    /// The window is maximized right now; `window_maximized` is what was
+    /// noted in config.toml (Windows only).
+    maximized: bool,
+    /// The window's edge under the pointer, where a press resizes it --
+    /// without the desktop's title bar, its frame is gone too.
+    resize_hovered: Option<ResizeDirection>,
+    /// When and where the empty part of the tab bar was last pressed, to
+    /// see a double-click.
+    bar_press: Option<(Instant, f64, f64)>,
     /// The line between two panes is under the mouse: it can be dragged.
     divider_hovered: Option<Axis>,
     palette: Palette,
@@ -905,7 +927,7 @@ impl AppState {
         // `config` too, or text would come out too small on HiDPI panels.
         let scale_factor = window.scale_factor() as f32;
         let physical_font_size = config.font_size * scale_factor;
-        let text = TextRendererState::new(
+        let mut text = TextRendererState::new(
             &gpu.device,
             &gpu.queue,
             gpu.format,
@@ -919,7 +941,9 @@ impl AppState {
         image_renderer.resize(&gpu.queue, size.width as f32, size.height as f32);
         let ui = UiLayer::new(window.winit().map(|window| &**window), &gpu.device, gpu.format, &theme.ui);
 
-        let tab_bar_height = tab_bar_height(&config, text.cell, scale_factor);
+        let tab_bar_height = tab_bar_height(&config, text.cell, scale_factor, None);
+        let window_buttons = WindowButtons::new(&mut text);
+        let maximized = window.winit().is_some_and(|window| window.is_maximized());
         // A first guess; the first UI pass measures the real width.
         let sidebar_width = if config.sidebar { config.sidebar_width * scale_factor } else { 0.0 };
 
@@ -968,6 +992,10 @@ impl AppState {
             tab_bar: TabBar::new(palette.named(NamedColor::Background), theme.ui, 1.0, 1.0),
             tab_bar_height,
             hovered: None,
+            window_buttons,
+            maximized,
+            resize_hovered: None,
+            bar_press: None,
             divider_hovered: None,
             palette,
             themes,
@@ -1033,6 +1061,8 @@ impl AppState {
             clipboard,
         };
         state.apply_ui_fonts();
+        state.refresh_window_buttons();
+        state.tab_bar_height = state.current_tab_bar_height();
         state.apply_transparency();
         // The program an update replaced, kept while it was running.
         #[cfg(windows)]
@@ -2660,6 +2690,7 @@ impl AppState {
                 offset: [rect.x, rect.y],
                 size: [rect.w, rect.h],
                 color: to_linear(color, alpha),
+                radius: 0.0,
             };
             if active {
                 self.quads.push(quad(bar.track, 0.15));
@@ -2683,14 +2714,132 @@ impl AppState {
     /// `None` when the tab bar is disabled in config.
     fn tab_bar_layout(&self) -> Option<TabBarLayout> {
         (self.tab_bar_height > 0.0).then(|| {
-            TabBarLayout::compute(
-                self.tabs.len(),
-                self.sidebar_width,
-                self.gpu.surface_config.width as f32,
-                self.text.cell,
-                self.window.scale_factor() as f32,
-            )
+            let (width, scale) = (self.gpu.surface_config.width as f32, self.window.scale_factor() as f32);
+            if self.integrated_title_bar() {
+                let header = self.window_buttons.header();
+                let buttons = ButtonsLayout::compute(header, self.maximized, self.tab_bar_height, width, scale);
+                TabBarLayout::with_buttons(self.tabs.len(), self.sidebar_width, width, self.tab_bar_height, buttons, self.text.cell, scale)
+            } else {
+                TabBarLayout::compute(self.tabs.len(), self.sidebar_width, width, self.text.cell, scale)
+            }
         })
+    }
+
+    /// No title bar from the desktop: minimize, maximize and close sit at
+    /// the end of the tab bar. Not without the tab bar, not for the
+    /// drop-down window, not on Windows (its title bar stays, with snap
+    /// layouts on the maximize button).
+    fn integrated_title_bar(&self) -> bool {
+        cfg!(not(windows))
+            && !self.dropdown
+            && self.config.tab_bar
+            && self.config.integrated_title_bar
+            && self.window.winit().is_some()
+    }
+
+    /// The desktop's title bar and frame, unless the tab bar has the
+    /// window buttons.
+    fn apply_decorations(&self) {
+        if self.dropdown {
+            return;
+        }
+        if let Some(window) = self.window.winit() {
+            window.set_decorations(!self.integrated_title_bar());
+        }
+    }
+
+    /// Read what COSMIC says about its header bars (which buttons,
+    /// density, icon theme, spacing, corners, colors) and load the icons
+    /// -- at the start and whenever the desktop's theme changes. Nothing
+    /// while the tab bar has no window buttons.
+    fn refresh_window_buttons(&mut self) {
+        if !self.integrated_title_bar() {
+            return;
+        }
+        let header = crate::theme::cosmic::header(&crate::theme::cosmic::Roots::system());
+        self.window_buttons.set_header(header, &crate::icon_theme::IconThemes::system());
+        self.window_buttons.set_colors(self.theme.source == Source::Cosmic, &self.theme.ui, self.ui_opacity());
+    }
+
+    /// How tall the tab bar is now: as its text needs, at least as tall
+    /// as COSMIC's header bars with the window buttons in it.
+    fn current_tab_bar_height(&self) -> f32 {
+        let scale = self.window.scale_factor() as f32;
+        let header = self
+            .integrated_title_bar()
+            .then(|| window_buttons::header_height(self.window_buttons.header(), self.maximized, scale));
+        tab_bar_height(&self.config, self.text.cell, scale, header)
+    }
+
+    /// The window's edge at `x`/`y`, where a press resizes it: only
+    /// without the desktop's frame, and not while maximized.
+    fn resize_edge(&self, x: f64, y: f64) -> Option<ResizeDirection> {
+        if !self.integrated_title_bar() || self.maximized {
+            return None;
+        }
+        let border = f64::from(window_buttons::RESIZE_BORDER) * self.window.scale_factor();
+        let (width, height) = (f64::from(self.gpu.surface_config.width), f64::from(self.gpu.surface_config.height));
+        let (left, right) = (x < border, x >= width - border);
+        let (top, bottom) = (y < border, y >= height - border);
+        match (top, bottom, left, right) {
+            (true, _, true, _) => Some(ResizeDirection::NorthWest),
+            (true, _, _, true) => Some(ResizeDirection::NorthEast),
+            (_, true, true, _) => Some(ResizeDirection::SouthWest),
+            (_, true, _, true) => Some(ResizeDirection::SouthEast),
+            (true, ..) => Some(ResizeDirection::North),
+            (_, true, ..) => Some(ResizeDirection::South),
+            (_, _, true, _) => Some(ResizeDirection::West),
+            (_, _, _, true) => Some(ResizeDirection::East),
+            _ => None,
+        }
+    }
+
+    fn set_resize_hovered(&mut self, edge: Option<ResizeDirection>) {
+        if edge != self.resize_hovered {
+            self.resize_hovered = edge;
+            self.update_cursor_icon();
+        }
+    }
+
+    /// A press on the tab bar where there's nothing: a second one in
+    /// quick succession maximizes the window (or restores it), otherwise
+    /// moving on moves the window.
+    fn press_empty_bar(&mut self, x: f64, y: f64) {
+        let now = Instant::now();
+        let slop = WINDOW_DRAG_SLOP * self.window.scale_factor();
+        let double = self.bar_press.take().is_some_and(|(at, px, py)| {
+            now.saturating_duration_since(at) <= MULTI_CLICK_INTERVAL && (x - px).abs() <= slop && (y - py).abs() <= slop
+        });
+        if double {
+            if let Some(window) = self.window.winit() {
+                window.set_maximized(!window.is_maximized());
+            }
+            return;
+        }
+        self.bar_press = Some((now, x, y));
+        self.drag = Some(Drag::Window { x, y });
+    }
+
+    /// A window button was clicked.
+    fn window_button(&mut self, button: WindowButton) {
+        match button {
+            WindowButton::Close => {
+                self.save_session();
+                self.exiting = true;
+            }
+            WindowButton::Minimize => {
+                if let Some(window) = self.window.winit() {
+                    window.set_minimized(true);
+                }
+                // The pointer isn't over it any more once the window is back.
+                self.set_hovered(None);
+            }
+            WindowButton::Maximize => {
+                if let Some(window) = self.window.winit() {
+                    window.set_maximized(!window.is_maximized());
+                }
+            }
+        }
     }
 
     fn tab_bar_hit(&self, x: f64, y: f64) -> Option<TabBarHit> {
@@ -2707,6 +2856,10 @@ impl AppState {
     }
 
     fn update_cursor_icon(&self) {
+        if let (Some(edge), None) = (self.resize_hovered, self.drag) {
+            self.window.set_cursor(resize_cursor(edge));
+            return;
+        }
         let icon = match (self.divider_hovered, self.drag) {
             (_, Some(Drag::Divider(Divider { axis: Axis::Horizontal, .. }))) | (Some(Axis::Horizontal), None) => {
                 CursorIcon::ColResize
@@ -3877,8 +4030,11 @@ impl AppState {
         let (x, y) = self.last_cursor_pos;
         match self.drag {
             None => {
+                // The window's edge, without the desktop's frame, goes first.
+                let edge = self.resize_edge(x, y);
+                self.set_resize_hovered(edge);
                 // Over the sidebar or the context menu, egui does the hovering.
-                let hit = if self.over_ui(self.last_cursor_pos) { None } else { self.tab_bar_hit(x, y) };
+                let hit = if edge.is_some() || self.over_ui(self.last_cursor_pos) { None } else { self.tab_bar_hit(x, y) };
                 self.set_hovered(hit);
                 let divider = if self.context_menu.is_none() { self.divider_at(x, y) } else { None };
                 self.set_divider_hovered(divider.map(|divider| divider.axis));
@@ -3906,6 +4062,22 @@ impl AppState {
                 self.window.request_redraw();
             }
             Some(Drag::Scrollbar { pane, grab }) => self.drag_scrollbar(pane, grab),
+            // Drawn pressed only while the pointer is still on it.
+            Some(Drag::WindowButton(_)) => self.set_hovered(self.tab_bar_hit(x, y)),
+            Some(Drag::Window { x: from_x, y: from_y }) => {
+                let slop = WINDOW_DRAG_SLOP * self.window.scale_factor();
+                if (x - from_x).abs() > slop || (y - from_y).abs() > slop {
+                    // The compositor moves it from here; the release goes
+                    // to it, not to us.
+                    self.drag = None;
+                    self.bar_press = None;
+                    if let Some(window) = self.window.winit()
+                        && let Err(err) = window.drag_window()
+                    {
+                        log::warn!("can't move the window: {err}");
+                    }
+                }
+            }
             Some(Drag::Divider(divider)) => {
                 let (gap, padding, cell) = (self.divider_gap(), self.padding(), self.text.cell);
                 let (pos, min) = match divider.axis {
@@ -3942,6 +4114,18 @@ impl AppState {
             (MouseButton::Left, Some(TabBarHit::Close(idx))) => self.close_tab(idx),
             (MouseButton::Middle, Some(TabBarHit::Tab(idx) | TabBarHit::Close(idx))) => self.close_tab(idx),
             (MouseButton::Left, Some(TabBarHit::NewTab)) => self.add_default_tab(),
+            (MouseButton::Left, Some(TabBarHit::Window(button))) => {
+                self.drag = Some(Drag::WindowButton(button));
+                self.window.request_redraw();
+            }
+            // The empty part of the bar is the title bar: moved by,
+            // double-clicked to maximize, right-clicked for the window menu.
+            (MouseButton::Left, None) if self.integrated_title_bar() => self.press_empty_bar(x, y),
+            (MouseButton::Right, None) if self.integrated_title_bar() => {
+                if let Some(window) = self.window.winit() {
+                    window.show_window_menu(PhysicalPosition::new(x, y));
+                }
+            }
             _ => {}
         }
         // Closing/adding/toggling shifts things around under a stationary
@@ -3954,7 +4138,14 @@ impl AppState {
 
     fn on_mouse_input(&mut self, button: MouseButton, button_state: ElementState) {
         if button_state == ElementState::Released {
-            if button == MouseButton::Left && self.drag.take().is_some() {
+            if button == MouseButton::Left
+                && let Some(drag) = self.drag.take()
+            {
+                if let Drag::WindowButton(button) = drag
+                    && self.hovered == Some(TabBarHit::Window(button))
+                {
+                    self.window_button(button);
+                }
                 self.drag_scroll_at = None;
                 if let Some((id, point)) = self.prompt_press.take() {
                     self.select_command(id, point);
@@ -3967,6 +4158,19 @@ impl AppState {
         // A click ends the hints, and goes on as usual.
         if self.hints.take().is_some() {
             self.window.request_redraw();
+        }
+        // The window's edge, without the desktop's frame: the compositor
+        // resizes it from here.
+        if button == MouseButton::Left
+            && self.drag.is_none()
+            && let Some(edge) = self.resize_hovered
+        {
+            if let Some(window) = self.window.winit()
+                && let Err(err) = window.drag_resize_window(edge)
+            {
+                log::warn!("can't resize the window: {err}");
+            }
+            return;
         }
         // Presses on the paste dialog are egui's; one anywhere else cancels.
         if self.paste_warning.is_some() {
@@ -4132,10 +4336,17 @@ impl AppState {
     /// that way even if Terminaal doesn't end cleanly. Not for the
     /// drop-down window. On Linux the desktop places the window.
     fn note_maximized(&mut self) {
+        let Some(maximized) = self.window.winit().map(|window| window.is_maximized()) else { return };
+        // The window buttons' padding and icon go with it; laid out by the
+        // resize this comes with.
+        if maximized != self.maximized {
+            self.maximized = maximized;
+            self.tab_bar_height = self.current_tab_bar_height();
+            self.set_resize_hovered(None);
+        }
         if !cfg!(windows) || self.dropdown {
             return;
         }
-        let Some(maximized) = self.window.winit().map(|window| window.is_maximized()) else { return };
         // Only a change counts: a tick in the settings stays until the
         // window itself is maximized or restored.
         if maximized == self.window_maximized {
@@ -4500,6 +4711,7 @@ impl AppState {
         self.theme = self.themes.get(self.config.theme.as_deref()).clone();
         self.palette = Palette::new(&self.theme.terminal);
         self.tab_bar = self.new_tab_bar();
+        self.window_buttons.set_colors(self.theme.source == Source::Cosmic, &self.theme.ui, self.ui_opacity());
         self.search_bar = SearchBar::new(self.theme.ui);
         crate::ui::theme::apply(&self.ui.ctx, &self.theme.ui, self.ui_opacity());
         self.sidebar.set_theme_names(self.themes.all().iter().map(|theme| theme.name.clone()).collect());
@@ -4529,6 +4741,13 @@ impl AppState {
     fn reload_themes(&mut self) {
         self.themes = Themes::load();
         self.apply_theme();
+        // COSMIC's header bar settings may have changed with it.
+        self.refresh_window_buttons();
+        let height = self.current_tab_bar_height();
+        if height != self.tab_bar_height {
+            self.tab_bar_height = height;
+            self.relayout();
+        }
     }
 
     /// How opaque the window's backgrounds are drawn: the configured
@@ -4616,9 +4835,12 @@ impl AppState {
             }
             Setting::LineHeight(_) => self.update_font(),
             Setting::Padding(_) => self.relayout(),
-            Setting::TabBar(_) => {
-                self.tab_bar_height = tab_bar_height(&self.config, self.text.cell, self.window.scale_factor() as f32);
+            Setting::TabBar(_) | Setting::IntegratedTitleBar(_) => {
+                self.apply_decorations();
+                self.refresh_window_buttons();
+                self.tab_bar_height = self.current_tab_bar_height();
                 self.set_hovered(None);
+                self.set_resize_hovered(None);
                 self.relayout();
             }
             // The panel gets the new width in the next UI pass, and
@@ -4712,7 +4934,7 @@ impl AppState {
         self.text.set_font(self.font_size() * scale_factor, self.config.line_height_factor);
         self.grid_text = GridText::default();
         self.tab_bar = self.new_tab_bar();
-        self.tab_bar_height = tab_bar_height(&self.config, self.text.cell, scale_factor);
+        self.tab_bar_height = self.current_tab_bar_height();
         // The shells learn the new cell size even if the grid keeps its
         // columns and rows.
         self.layout_panes(true);
@@ -4927,7 +5149,7 @@ impl AppState {
     fn build_pane_borders(&mut self, views: &[PaneView], area: LabelRect, split: bool) {
         let gap = self.divider_gap();
         let Some(panes) = self.tabs.get(self.active_tab).and_then(Tab::panes) else { return };
-        let solid = |rect: LabelRect, color| QuadInstance { offset: [rect.x, rect.y], size: [rect.w, rect.h], color };
+        let solid = |rect: LabelRect, color| QuadInstance { offset: [rect.x, rect.y], size: [rect.w, rect.h], color, radius: 0.0 };
         if split {
             let border = to_linear(self.theme.ui.border_strong, 1.0);
             let lines: Vec<QuadInstance> =
@@ -5018,6 +5240,7 @@ impl AppState {
                     offset: [view.rect.x, view.rect.y],
                     size: [view.rect.w, view.rect.h],
                     color: to_linear(bg, opacity),
+                    radius: 0.0,
                 });
             }
         }
@@ -5047,6 +5270,28 @@ impl AppState {
             };
             let state = tab_bar::BarState { active: self.active_tab, hovered: self.hovered, drag };
             self.tab_bar.build(&layout, self.tabs.iter().map(Tab::look), state, &mut self.text, &mut self.quads);
+            match &layout.buttons {
+                Some(buttons) => {
+                    let state = ButtonsState {
+                        hovered: match self.hovered {
+                            Some(TabBarHit::Window(button)) => Some(button),
+                            _ => None,
+                        },
+                        pressed: match self.drag {
+                            Some(Drag::WindowButton(button)) => Some(button),
+                            _ => None,
+                        },
+                        focused: self.focused,
+                        maximized: self.maximized,
+                    };
+                    let bar = LabelRect { x: 0.0, y: 0.0, w: self.gpu.surface_config.width as f32, h: layout.height };
+                    let scale = self.window.scale_factor() as f32;
+                    self.window_buttons.build(buttons, bar, state, scale, &mut self.quads);
+                }
+                None => self.window_buttons.clear(),
+            }
+        } else {
+            self.window_buttons.clear();
         }
 
         let t_build = Instant::now();
@@ -5065,7 +5310,8 @@ impl AppState {
         let grid_areas =
             self.grid_text.text_areas(&pane_texts, glyphon::Color::rgb(default_fg.r, default_fg.g, default_fg.b));
 
-        if let Err(err) = self.text.renderer.prepare(
+        let window_buttons = &self.window_buttons;
+        if let Err(err) = self.text.renderer.prepare_with_custom(
             &self.gpu.device,
             &self.gpu.queue,
             &mut self.text.font_system,
@@ -5074,8 +5320,10 @@ impl AppState {
             grid_areas
                 .chain(self.prompt_labels.text_areas())
                 .chain(self.search_bar.text_areas())
-                .chain(self.tab_bar.text_areas()),
+                .chain(self.tab_bar.text_areas())
+                .chain(window_buttons.text_area()),
             &mut self.text.swash_cache,
+            |request| window_buttons.rasterize(request),
         ) {
             log::error!("glyphon prepare failed: {err:?}");
             return;
@@ -5397,8 +5645,24 @@ fn clipboard_text(clipboard: &mut Option<Clipboard>) -> String {
     clipboard.as_mut().and_then(|clipboard| clipboard.get_text().ok()).unwrap_or_default()
 }
 
-fn tab_bar_height(config: &Config, cell: CellMetrics, scale_factor: f32) -> f32 {
-    if config.tab_bar { tab_bar::bar_height(cell, scale_factor) } else { 0.0 }
+/// The pointer over a window edge it can be resized from.
+fn resize_cursor(edge: ResizeDirection) -> CursorIcon {
+    match edge {
+        ResizeDirection::North => CursorIcon::NResize,
+        ResizeDirection::South => CursorIcon::SResize,
+        ResizeDirection::East => CursorIcon::EResize,
+        ResizeDirection::West => CursorIcon::WResize,
+        ResizeDirection::NorthEast => CursorIcon::NeResize,
+        ResizeDirection::NorthWest => CursorIcon::NwResize,
+        ResizeDirection::SouthEast => CursorIcon::SeResize,
+        ResizeDirection::SouthWest => CursorIcon::SwResize,
+    }
+}
+
+/// The tab bar's height: as its text needs, or `header` (COSMIC's header
+/// bars, for the window buttons) if that's more; 0 without it.
+fn tab_bar_height(config: &Config, cell: CellMetrics, scale_factor: f32, header: Option<f32>) -> f32 {
+    if config.tab_bar { tab_bar::bar_height(cell, scale_factor).max(header.unwrap_or(0.0)) } else { 0.0 }
 }
 
 /// How many cells fit a pane at `rect`, inside its padding.
@@ -5527,7 +5791,10 @@ impl ApplicationHandler<UserEvent> for App {
             // down with it.
             .with_window_icon(window_icon())
             // Windows: as it was when last closed (`maximized`).
-            .with_maximized(cfg!(windows) && quake.is_none() && self.config.maximized);
+            .with_maximized(cfg!(windows) && quake.is_none() && self.config.maximized)
+            // The window buttons in the tab bar instead of the desktop's
+            // title bar (`AppState::integrated_title_bar`).
+            .with_decorations(cfg!(windows) || !(self.config.tab_bar && self.config.integrated_title_bar));
         // Without an app_id (Wayland) / WM_CLASS (X11) the dock can't tell
         // which app the window belongs to: COSMIC matched it to an unrelated
         // desktop entry, and clicking that never restored a minimized window.
@@ -5697,11 +5964,16 @@ impl ApplicationHandler<UserEvent> for App {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
-                state.resize(size.width, size.height);
                 state.note_maximized();
+                state.resize(size.width, size.height);
             }
             WindowEvent::Focused(focused) => {
                 state.focused = focused;
+                // The window buttons' icons are in the accent color only
+                // while it has the focus.
+                if state.integrated_title_bar() {
+                    state.window.request_redraw();
+                }
                 // The drop-down window as a plain window (no layer shell).
                 if !focused
                     && state.dropdown
@@ -5726,6 +5998,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => state.on_cursor_moved(position),
             WindowEvent::CursorLeft { .. } => {
                 state.set_hovered(None);
+                state.set_resize_hovered(None);
                 state.set_scrollbar_hover(None);
                 if state.drag.is_none() {
                     state.set_divider_hovered(None);
