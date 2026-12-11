@@ -86,9 +86,10 @@ light. More in [Terminaal on Windows](windows.md#the-look).
   on the background lighter (with a light theme darker) where it would fall
   below 4.5:1 (dimmed text 3:1), or below what it has on the solid background
   if that's less. Where the window sits isn't known, so the wallpaper's
-  brightest tenth counts. On a very bright picture, grey text can end up nearly
-  white. Text on a background of its own isn't touched; other desktops don't
-  say what their wallpaper is.
+  brightest tenth counts. Colored text keeps its color and only gets brighter;
+  it turns paler only once it can't get any brighter. On a very bright picture,
+  grey text can end up nearly white. Text on a background of its own isn't
+  touched; other desktops don't say what their wallpaper is.
 
 On Linux translucency needs **Wayland**. On X11 the window stays opaque, and the
 settings say so. On Windows it works everywhere.

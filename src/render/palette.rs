@@ -136,13 +136,11 @@ impl Contrast {
             true => white >= enough || white >= black,
             false => !(black >= enough || black >= white),
         };
-        // Mixed with white (black) in linear light, the luminance moves in
-        // step -- so how far is a matter of arithmetic. As far as it goes.
+        // In linear light the luminance moves in step with the channels --
+        // so how far is a matter of arithmetic. As far as it goes.
         let channels = [linear(c.r), linear(c.g), linear(c.b)];
         let mixed = if lighten {
-            let needed = wanted * (self.behind + 0.05) - 0.05;
-            let t = if l < 1.0 { ((needed - l) / (1.0 - l)).clamp(0.0, 1.0) } else { 0.0 };
-            channels.map(|v| v + (1.0 - v) * t)
+            lighter(channels, l, wanted * (self.behind + 0.05) - 0.05)
         } else {
             let needed = (self.behind + 0.05) / wanted - 0.05;
             let t = if l > 0.0 { (1.0 - needed.max(0.0) / l).clamp(0.0, 1.0) } else { 0.0 };
@@ -151,6 +149,31 @@ impl Contrast {
         let up = lighten;
         Rgb { r: encode(mixed[0], up), g: encode(mixed[1], up), b: encode(mixed[2], up) }
     }
+}
+
+/// `channels` (linear light, luminance `l`) brought up to luminance
+/// `needed`, keeping their hue: scaled first, which keeps the ratio
+/// between the channels and with it how colorful they are, and only once
+/// the strongest is full mixed with white for the rest. Mixing with white
+/// alone turned the colors of a muted palette grey (fastfetch's logo).
+fn lighter(channels: [f32; 3], l: f32, needed: f32) -> [f32; 3] {
+    if needed <= l {
+        return channels;
+    }
+    let top = channels.into_iter().fold(0.0, f32::max);
+    if top <= 0.0 {
+        return channels.map(|_| needed.min(1.0));
+    }
+    // The luminance with the strongest channel full.
+    let full = l / top;
+    if needed <= full {
+        return channels.map(|v| v * needed / l);
+    }
+    let t = ((needed - full) / (1.0 - full)).clamp(0.0, 1.0);
+    channels.map(|v| {
+        let v = v / top;
+        v + (1.0 - v) * t
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -369,4 +392,39 @@ mod tests {
         let white = glass.readable(WHITE, false);
         assert!(contrast(luminance(white), glass.contrast.unwrap().behind) >= READABLE, "{white:?}");
     }
+
+    /// The share of each channel in linear light: what stays when a color
+    /// only gets brighter.
+    fn shares(c: Rgb) -> [f32; 3] {
+        let channels = [linear(c.r), linear(c.g), linear(c.b)];
+        let sum: f32 = channels.iter().sum();
+        channels.map(|v| v / sum)
+    }
+
+    #[test]
+    fn lifted_colors_keep_their_hue() {
+        // A COSMIC palette generated from a wallpaper, 60 % opaque over a
+        // pink one: the muted green, red and the bright green of
+        // fastfetch's logo. Mixed with white they all came out grey.
+        let mut palette = palette(DARK, WHITE, READABLE);
+        palette.over_wallpaper(&Backdrop { bright: Rgb { r: 167, g: 71, b: 87 }, dark: Rgb { r: 8, g: 3, b: 33 } }, 0.6);
+        let behind = palette.contrast.unwrap().behind;
+        for color in [Rgb { r: 0x6a, g: 0x8c, b: 0x68 }, Rgb { r: 0xad, g: 0x74, b: 0x85 }, Rgb { r: 0x20, g: 0x98, b: 0x15 }] {
+            let lifted = palette.readable(color, false);
+            assert!(luminance(lifted) > luminance(color), "{color:?} → {lifted:?}");
+            assert!(contrast(luminance(lifted), behind) >= READABLE - 0.05, "{color:?} → {lifted:?}");
+            for (before, after) in shares(color).into_iter().zip(shares(lifted)) {
+                assert!((before - after).abs() < 0.02, "{color:?} → {lifted:?}: {:?} vs {:?}", shares(color), shares(lifted));
+            }
+        }
+
+        // Only past the brightest version of itself does a color turn
+        // paler: then white makes up the rest.
+        let blue = Rgb { r: 0x20, g: 0x30, b: 0xc0 };
+        let lifted = palette.readable(blue, false);
+        assert!(contrast(luminance(lifted), behind) >= READABLE - 0.05, "{lifted:?}");
+        assert_eq!(lifted.b, 255, "{lifted:?}");
+        assert!(lifted.r > blue.r && lifted.r < 200, "{lifted:?}");
+    }
 }
+
