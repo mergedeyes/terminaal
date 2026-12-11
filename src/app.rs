@@ -4875,8 +4875,11 @@ impl AppState {
             face.map(|(data, index)| FontFace { data, index })
         };
         let (ui, monospace) = (face(self.config.font(FontSlot::Ui)), face(self.config.font(FontSlot::Terminal)));
+        // Headings: the menu font in bold; with egui's own font (which
+        // comes without a bold one) the desktop's sans-serif.
+        let bold = self.text.bold_face_data(self.config.font(FontSlot::Ui)).map(|(data, index)| FontFace { data, index });
         let fallback = face(Some(self.text.default_family()));
-        crate::ui::theme::set_fonts(&self.ui.ctx, ui, monospace, fallback);
+        crate::ui::theme::set_fonts(&self.ui.ctx, ui, monospace, bold, fallback);
     }
 
     /// Show an action's outcome where it was triggered.

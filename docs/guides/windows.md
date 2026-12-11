@@ -127,7 +127,7 @@ setup's option, or put `terminaal --quake` in your Startup folder
   **Settings → Personalization → Colors**. Where one is missing, the settings
   say which, and the window is see-through without blur.
 
-**Start maximized** under **Settings → General → Window size** (`maximized`)
+**Start maximized** under **Settings → General → At start** (`maximized`)
 opens the window maximized; Terminaal notes it whenever you maximize or restore
 the window, so it opens the way you left it.
 

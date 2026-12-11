@@ -5,6 +5,7 @@
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use alacritty_terminal::vte::ansi::Rgb;
+use egui::epaint::FontColorTransferFunction;
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, ThemePreference, Visuals,
     vec2,
@@ -20,6 +21,8 @@ pub struct Colors {
     /// settings page, which fill a whole side of the window.
     pub panel: Color32,
     pub row: Color32,
+    /// `row` as see-through as the panels: the settings page's cards.
+    pub card: Color32,
     pub hover: Color32,
     pub selected: Color32,
     pub border: Color32,
@@ -37,11 +40,13 @@ impl Colors {
     fn new(ui: &UiColors, opacity: f32) -> Self {
         let ui = &ui.see_through(opacity);
         let c = |Rgb { r, g, b }: Rgb| Color32::from_rgb(r, g, b);
-        let Rgb { r, g, b } = ui.background;
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let see_through = |Rgb { r, g, b }: Rgb| Color32::from_rgba_unmultiplied(r, g, b, alpha);
         Self {
             bg: c(ui.background),
-            panel: Color32::from_rgba_unmultiplied(r, g, b, (opacity.clamp(0.0, 1.0) * 255.0).round() as u8),
+            panel: see_through(ui.background),
             row: c(ui.row),
+            card: see_through(ui.row),
             hover: c(ui.hover),
             selected: c(ui.selected),
             border: c(ui.border),
@@ -86,6 +91,11 @@ pub fn apply(ctx: &egui::Context, ui: &UiColors, opacity: f32) {
         egui::Theme::Light => ThemePreference::Light,
     });
 
+    // The glyphs' plain coverage, in dark mode too. egui thickens light
+    // text on dark ground there to make up for blending in gamma space --
+    // but the surface is sRGB, so it blends in linear light, which already
+    // makes light text heavier. Both together turned every label semi-bold.
+    visuals.text_options.color_transfer_function = FontColorTransferFunction::Off;
     // Popups and menus stay opaque, only the panels are see-through.
     visuals.panel_fill = c.panel;
     visuals.window_fill = c.bg;
@@ -145,12 +155,22 @@ pub struct FontFace {
     pub index: u32,
 }
 
+/// The family [`set_fonts`] puts the bold face in.
+const BOLD: &str = "terminaal-bold";
+
 /// Draw the chrome's text in `proportional` and its monospace bits in
 /// `monospace`, ahead of egui's own fonts -- those stay as the fallback
-/// for glyphs a font lacks. `None` keeps egui's. `fallback` comes after
+/// for glyphs a font lacks. `None` keeps egui's. `bold` is for headings
+/// ([`bold`]); `None`: they're in the regular face. `fallback` comes after
 /// all of them: egui's fonts have no arrows (shortcuts like Ctrl+Alt+↑)
 /// or block elements.
-pub fn set_fonts(ctx: &egui::Context, proportional: Option<FontFace>, monospace: Option<FontFace>, fallback: Option<FontFace>) {
+pub fn set_fonts(
+    ctx: &egui::Context,
+    proportional: Option<FontFace>,
+    monospace: Option<FontFace>,
+    bold: Option<FontFace>,
+    fallback: Option<FontFace>,
+) {
     let mut fonts = FontDefinitions::default();
     let font = |face: FontFace| Arc::new(FontData { index: face.index, ..FontData::from_owned(face.data) });
     for (family, face) in [(FontFamily::Proportional, proportional), (FontFamily::Monospace, monospace)] {
@@ -166,5 +186,19 @@ pub fn set_fonts(ctx: &egui::Context, proportional: Option<FontFace>, monospace:
             fonts.families.entry(family).or_default().push(name.clone());
         }
     }
+    // Glyphs the bold face lacks come from the regular ones.
+    let mut chain = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if let Some(face) = bold {
+        fonts.font_data.insert(BOLD.to_string(), font(face));
+        chain.insert(0, BOLD.to_string());
+    }
+    fonts.families.insert(FontFamily::Name(BOLD.into()), chain);
     ctx.set_fonts(fonts);
+}
+
+/// The family for bold headings: the menu font's bold face, or its
+/// regular one where [`set_fonts`] hasn't run (tests).
+pub fn bold(ctx: &egui::Context) -> FontFamily {
+    let bold = FontFamily::Name(BOLD.into());
+    if ctx.fonts(|fonts| fonts.definitions().families.contains_key(&bold)) { bold } else { FontFamily::Proportional }
 }
