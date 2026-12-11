@@ -85,6 +85,7 @@ use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use crate::shells::{self, launch, InstalledShell, ShellKind};
 use crate::shortcuts::{Action, KeyCombo, Keymap};
 use crate::session::{self, SavedPane, SavedTab, Session};
+use crate::ssh::install_key::KeyToInstall;
 use crate::ssh::{Catalog, SshTarget};
 use crate::tn5250::Tn5250Target;
 use crate::render::label::{Labels, Rect as LabelRect};
@@ -108,6 +109,7 @@ use crate::update;
 use crate::ui::files_panel::{FilesAction, FilesPanel, FilesView};
 use crate::ui::settings_panel::{SettingsPanel, SettingsView, Transparency};
 use crate::ui::sidebar::{Sidebar, SidebarAction, TabForwards};
+use crate::ui::ssh_panel::{InstallRequest, LoginRef};
 use crate::ui::splash::{self, Splash, SplashFrames};
 use crate::ui::UiLayer;
 
@@ -267,6 +269,12 @@ impl Tab {
         matches!(self.content, TabContent::Settings { .. })
     }
 
+    /// Only puts a key on a server: nothing to keep in the session or to
+    /// open again -- that would be a login to the host.
+    fn installs_key(&self) -> bool {
+        self.panes().is_some_and(|panes| panes.panes.iter().all(|pane| pane.key_install.is_some()))
+    }
+
     /// egui draws the whole page below the tab bar: settings or files.
     fn is_page(&self) -> bool {
         !matches!(self.content, TabContent::Terminals(_))
@@ -389,6 +397,8 @@ struct Pane {
     /// button middle-clicked into a new tab. Whether it's run with Enter
     /// (`commands_run` at the time).
     queued: Option<(String, bool)>,
+    /// It puts a key on the server instead of running a shell.
+    key_install: Option<KeyInstall>,
     /// `--hold`: stay once what the pane runs has ended, showing how it
     /// ended, instead of closing with it.
     hold: bool,
@@ -435,6 +445,18 @@ impl Startup {
             _ => self.since + STARTUP_TIMEOUT,
         }
     }
+}
+
+/// A pane that puts a key on a server ([`crate::ssh::install_key`]).
+struct KeyInstall {
+    /// The key's name in the store.
+    key: String,
+    /// `user@host`.
+    target: String,
+    /// The login that logs in with the key once it's there.
+    use_key: Option<LoginRef>,
+    /// The worker said it's there; handled.
+    done: bool,
 }
 
 /// Output, bell and silence of a terminal whose tab isn't the active one.
@@ -613,6 +635,8 @@ struct Run<'a> {
     command: Option<&'a str>,
     /// `--hold`: keep the pane once that ended.
     hold: bool,
+    /// SSH only: put this key on the server instead of starting a shell.
+    install: Option<&'a KeyToInstall>,
 }
 
 impl Pane {
@@ -1095,6 +1119,32 @@ impl AppState {
         Ok(())
     }
 
+    /// Open a tab that logs in to the request's host and puts its key on
+    /// the server, and switch to it.
+    fn add_key_install_tab(&mut self, request: InstallRequest) -> std::io::Result<()> {
+        let InstallRequest { target, key, use_key } = request;
+        let run = Run { install: Some(&key), ..Run::default() };
+        let mut pane = self.spawn_pane(PaneOrigin::Ssh(Box::new(target.clone())), None, self.console_rect(), run)?;
+        pane.default_title = t!("install-key-tab", target = &target.label);
+        pane.title = pane.default_title.clone();
+        pane.key_install = Some(KeyInstall { key: key.name, target: target.label, use_key, done: false });
+        self.push_tab(TabContent::Terminals(Panes::new(pane)));
+        Ok(())
+    }
+
+    /// The key a pane installs is on the server: the login that's to use
+    /// it does from now on, and the SSH section says so.
+    fn key_installed(&mut self, at: (usize, usize)) {
+        let Some(pane) = self.pane_mut(at) else { return };
+        let Some(install) = pane.key_install.as_mut().filter(|install| !install.done) else { return };
+        if !pane.terminal.key_installed() {
+            return;
+        }
+        install.done = true;
+        let (key, target, login) = (install.key.clone(), install.target.clone(), install.use_key.clone());
+        self.sidebar.key_installed(&key, &target, login.as_ref());
+    }
+
     /// Open a tab with an IBM i 5250 screen and switch to it.
     fn add_tn5250_tab(&mut self, target: &Tn5250Target) -> std::io::Result<()> {
         let pane = self.spawn_pane(PaneOrigin::Tn5250(Box::new(target.clone())), None, self.console_rect(), Run::default())?;
@@ -1113,7 +1163,7 @@ impl AppState {
             (None, Some(target)) => PaneOrigin::Tn5250(target.clone()),
             (None, None) => PaneOrigin::Shell(cli.shell.clone().unwrap_or_else(|| default_shell.clone())),
         };
-        let run = Run { command: cli.command.as_deref(), hold: cli.hold };
+        let run = Run { command: cli.command.as_deref(), hold: cli.hold, install: None };
         let pane = self.spawn_pane(origin, None, self.console_rect(), run)?;
         self.push_tab(TabContent::Terminals(Panes::new(pane)));
         Ok(())
@@ -1150,9 +1200,19 @@ impl AppState {
                 (terminal, title)
             }
             PaneOrigin::Ssh(target) => {
-                let terminal =
-                    TerminalSession::connect_ssh(listener, (**target).clone(), size, cell.width, cell.height, options)?;
-                if let Some(opener) = terminal.opener() {
+                let install = run.install.cloned();
+                let installing = install.is_some();
+                let terminal = TerminalSession::connect_ssh(
+                    listener,
+                    (**target).clone(),
+                    size,
+                    cell.width,
+                    cell.height,
+                    options,
+                    install,
+                )?;
+                // It never gets a shell: nothing to attach to.
+                if let Some(opener) = terminal.opener().filter(|_| !installing) {
                     self.adopt_files_tabs(id, &login_of(target), &opener);
                     self.sync_in_background(id, target, &opener);
                 }
@@ -1188,6 +1248,7 @@ impl AppState {
             startup,
             startup_connection: 0,
             queued: None,
+            key_install: None,
             scroll_seen: 0,
             scrollbar_until: None,
             hold: run.hold,
@@ -1384,7 +1445,7 @@ impl AppState {
     /// from the sidebar, and a files tab needs a terminal that may well
     /// be gone with it.
     fn remember_closed(&mut self, idx: usize) {
-        let Some(tab) = self.tabs.get(idx) else { return };
+        let Some(tab) = self.tabs.get(idx).filter(|tab| !tab.installs_key()) else { return };
         let saved = self.saved_tab(tab);
         if !matches!(saved, SavedTab::Terminals { .. }) {
             return;
@@ -1897,8 +1958,11 @@ impl AppState {
 
     /// The tabs as the session file keeps them.
     fn session_snapshot(&self) -> Session {
-        let tabs = self.tabs.iter().map(|tab| self.saved_tab(tab)).collect();
-        Session { active: self.active_tab, tabs }
+        let kept: Vec<usize> = (0..self.tabs.len()).filter(|&idx| !self.tabs[idx].installs_key()).collect();
+        let tabs = kept.iter().map(|&idx| self.saved_tab(&self.tabs[idx])).collect();
+        // The active tab, or the kept one before it.
+        let active = kept.iter().rposition(|&idx| idx <= self.active_tab).unwrap_or(0);
+        Session { active, tabs }
     }
 
     /// One tab in that form -- for the session, and for reopening it
@@ -4331,6 +4395,13 @@ impl AppState {
                     self.report(origin, Err(t!("app-ssh-tab-failed", target = &target.label, err = err.to_string())));
                 }
             }
+            SidebarAction::InstallKey(request) => {
+                let label = request.target.label.clone();
+                if let Err(err) = self.add_key_install_tab(*request) {
+                    log::error!("failed to open SSH tab for {label}: {err}");
+                    self.report(origin, Err(t!("app-ssh-tab-failed", target = &label, err = err.to_string())));
+                }
+            }
             SidebarAction::Connect5250(target) => {
                 if let Err(err) = self.add_tn5250_tab(&target) {
                     log::error!("failed to open 5250 tab for {}: {err}", target.label);
@@ -5839,6 +5910,7 @@ impl ApplicationHandler<UserEvent> for App {
 
             TermEvent::Wakeup => {
                 state.pane_output(at);
+                state.key_installed(at);
                 state.note_activity(at);
             }
             TermEvent::Bell => state.ring_bell(at),

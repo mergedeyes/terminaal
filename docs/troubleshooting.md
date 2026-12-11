@@ -153,6 +153,18 @@ Your agent offered too many keys. Pick the host's key in its login, or enable
 **Offer only configured keys**. The error message mentions this when the agent
 tried three or more keys.
 
+**Still asked for the password after installing a key.**
+Check that the login uses the key (its form, or **From now on, log in as … with
+this key** when installing) – a passphrase prompt is the key's, not the server's.
+If the server still refuses it: its `sshd_config` may read keys from somewhere
+else than `~/.ssh/authorized_keys` (`AuthorizedKeysFile`), or refuse them because
+the home folder or `~/.ssh` can be written by others (`StrictModes`; the server's
+log says so).
+
+**Installing a key fails with "sh: not found" or similar.**
+The server has no POSIX `sh` – a Windows OpenSSH server, for example. Put the key
+there by hand: **📋 Copy public key** in the Keys section.
+
 **The host key changed – I reinstalled the server.**
 See [Host keys](guides/host-keys.md#removing-the-old-key).
 

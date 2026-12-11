@@ -27,7 +27,7 @@ use crate::ssh::SshTarget;
 use crate::tn5250::Tn5250Target;
 use crate::ssh::forward::ForwardStatus;
 use crate::ui::keys_panel::KeysPanel;
-use crate::ui::ssh_panel::{SshData, SshPanel};
+use crate::ui::ssh_panel::{InstallRequest, LoginRef, SshData, SshPanel};
 use crate::ui::theme;
 use crate::ui::widgets::{Status, list_row, section_title, tilde, weak};
 
@@ -41,6 +41,9 @@ pub enum SidebarAction {
     Connect(Box<SshTarget>),
     /// ... or to this IBM i, as a 5250 screen.
     Connect5250(Box<Tn5250Target>),
+    /// Open a tab that logs in to a host and puts a key from the store on
+    /// the server (`~/.ssh/authorized_keys`).
+    InstallKey(Box<InstallRequest>),
     /// Switch the UI language -- `None`: follow the locale -- and persist
     /// that in the config.
     SetLanguage(Option<Language>),
@@ -218,6 +221,13 @@ impl Sidebar {
             Section::Ssh => self.ssh.report(result),
             Section::Keys => self.keys.report(result),
         }
+    }
+
+    /// Key `key` is on `target`'s server now (an install tab said so): if
+    /// `login` is to use it, it does from now on. Told in the SSH section.
+    pub fn key_installed(&mut self, key: &str, target: &str, login: Option<&LoginRef>) {
+        let result = crate::ui::ssh_panel::key_installed(&mut self.data, key, target, login);
+        self.ssh.report(result);
     }
 
     /// The installed shells (plus the default, if not among them).

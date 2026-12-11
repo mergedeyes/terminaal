@@ -18,20 +18,33 @@ You get an Ed25519 key in OpenSSH format: the private key with permissions
 
 ## 2. Put the public key on the server
 
-1. Select the key and click **📋 Copy public key**.
-2. On the server, add it to `~/.ssh/authorized_keys`:
+1. In the **SSH** section, select the host and click **📤 Install key**.
+2. Choose the **Key** – `Work` – and, if the host has several logins, the
+   **Login**. Leave **From now on, log in as … with this key** ticked.
+3. Click **Install key**. A tab opens and logs in: type the server's password
+   when it asks. Then Terminaal adds the public key to `~/.ssh/authorized_keys`
+   on the server, says so in the tab, and closes the tab when you press
+   <kbd>Enter</kbd>.
 
-   ```sh
-   mkdir -p ~/.ssh && chmod 700 ~/.ssh
-   cat >> ~/.ssh/authorized_keys   # paste, then Ctrl+D
-   chmod 600 ~/.ssh/authorized_keys
-   ```
-
-   You can do this in a Terminaal tab that's logged in with a password.
-3. Edit the host in the SSH section and choose `Work` as its key.
+That's what `ssh-copy-id` does: `~/.ssh` is created if needed (mode `0700`, the
+file `0600`), the key is appended as one line, and a key that's already in the
+file is left alone. No shell starts in that tab. If it fails – say, the server
+has no `sh` – the tab shows what the server said; <kbd>Enter</kbd> tries again.
 
 Connect again: if the key has a passphrase, the tab asks for it, and you're in
 without the server's password.
+
+**By hand** – for a server where the button can't do it, such as a Windows
+OpenSSH server: select the key in the Keys section, click **📋 Copy public
+key**, and on the server add it to `~/.ssh/authorized_keys`:
+
+```sh
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+cat >> ~/.ssh/authorized_keys   # paste, then Ctrl+D
+chmod 600 ~/.ssh/authorized_keys
+```
+
+Then edit the host in the SSH section and choose `Work` as its key.
 
 ## 3. Use an existing key file
 
@@ -76,6 +89,7 @@ connected.
 ## What you learned
 
 - Generated keys are Ed25519, passphrase-protected, never overwrite anything
+- **📤 Install key** puts a key on a server with one password login
 - Agent keys stay in the agent; Terminaal stores only their public half
 - Pinning one key per host avoids authentication failures
 

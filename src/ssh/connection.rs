@@ -40,7 +40,7 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -58,6 +58,7 @@ use crate::commands::{self, AurHelper, Family, System, Target};
 use crate::i18n::t;
 use crate::platform::{self, Handle, LocalStream, POLLIN, POLLOUT, Pollable, poll};
 use crate::ssh::agent_forward::AgentForwarding;
+use crate::ssh::install_key::{self, KeyToInstall, Outcome};
 use crate::ssh::forward::{ForwardStatus, Forwards};
 use crate::ssh::known_hosts;
 use crate::terminal::graphics::SharedGraphics;
@@ -192,6 +193,8 @@ pub struct SshHandle {
     configured: bool,
     /// How the port forwards are doing; empty until the shell starts.
     forwards: Arc<Mutex<Vec<ForwardStatus>>>,
+    /// A tab that installs a key: it's on the server now.
+    installed: Arc<AtomicBool>,
 }
 
 impl SshHandle {
@@ -219,6 +222,12 @@ impl SshHandle {
         self.forwards.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The key this tab installs is on the server now (added, or it was
+    /// there already).
+    pub fn key_installed(&self) -> bool {
+        self.installed.load(Ordering::Relaxed)
+    }
+
     /// Pause forward `index`, or start it again.
     pub fn set_forward(&self, index: usize, enabled: bool) {
         self.send(Msg::SetForward(index, enabled));
@@ -235,13 +244,16 @@ impl SshHandle {
     }
 }
 
-/// Start connecting in the background; the tab shows how it goes.
+/// Start connecting in the background; the tab shows how it goes. With
+/// `install`, the tab puts that key on the server instead of starting a
+/// shell (see [`install_key`]).
 pub fn spawn(
     target: SshTarget,
     term: SharedTerm,
     listener: EventProxyListener,
     size: WindowSize,
     graphics: SharedGraphics,
+    install: Option<KeyToInstall>,
 ) -> io::Result<SshHandle> {
     let (tx, rx) = mpsc::channel();
     let (wake_tx, wake_rx) = platform::pair()?;
@@ -261,6 +273,7 @@ pub fn spawn(
         ..System::default()
     })));
     let connected = Arc::new(AtomicU64::new(0));
+    let installed = Arc::new(AtomicBool::new(false));
     let worker = Worker {
         target,
         term,
@@ -276,10 +289,21 @@ pub fn spawn(
         connected: connected.clone(),
         connections: 0,
         unattended: false,
+        install,
+        installed: installed.clone(),
     };
     std::thread::Builder::new().name(name).spawn(move || worker.run())?;
     let link = Arc::new(Link { tx, wake: wake_tx });
-    Ok(SshHandle { link, connected, system, label, name: host_name, configured: configured.is_some(), forwards })
+    Ok(SshHandle {
+        link,
+        connected,
+        system,
+        label,
+        name: host_name,
+        configured: configured.is_some(),
+        forwards,
+        installed,
+    })
 }
 
 /// How a connection ended without an error.
@@ -352,6 +376,10 @@ struct Worker {
     connections: u64,
     /// An automatic retry: no one's there to answer prompts.
     unattended: bool,
+    /// Put this key on the server instead of starting a shell.
+    install: Option<KeyToInstall>,
+    /// Shared with the handle; see [`SshHandle::key_installed`].
+    installed: Arc<AtomicBool>,
 }
 
 /// What the user chose after a failed or lost connection.
@@ -479,6 +507,9 @@ impl Worker {
         for (i, hop) in chain.iter().enumerate() {
             let (session, socket) = self.establish(hop, transport)?;
             let Some(next) = chain.get(i + 1) else {
+                if self.install.is_some() {
+                    return self.install_key(session);
+                }
                 return self.open_shell(session, socket);
             };
             let channel = session.channel_direct_tcpip(&next.host, next.port, None).map_err(|err| {
@@ -580,6 +611,56 @@ impl Worker {
         // listeners would wait for the server one by one.
         drop(forwards);
         Ok(end)
+    }
+
+    /// Instead of a shell: put the key into the server's
+    /// `authorized_keys` ([`install_key::COMMAND`]), say how that went and
+    /// close on Enter or Ctrl+D. No forwards, agent or probe -- and no
+    /// `connected` number, so nothing attaches to this connection. A
+    /// failure goes the way a refused login does: Enter tries again.
+    fn install_key(&mut self, session: Session) -> Result<End, Stop> {
+        let Some(key) = self.install.clone() else { return Ok(End::Exited) };
+        self.print(&format!("\x1b[2m{}\x1b[0m\n", t!("install-key-running", key = &key.name)));
+        let run = || -> Result<(Vec<u8>, i32), Stop> {
+            let mut channel = session.channel_session()?;
+            channel.handle_extended_data(ExtendedData::Merge)?;
+            channel.exec(install_key::COMMAND)?;
+            channel.write_all(&key.input())?;
+            channel.send_eof()?;
+            let mut output = Vec::new();
+            // A server that never stops talking doesn't fill the memory.
+            Read::by_ref(&mut channel).take(install_key::MAX_OUTPUT).read_to_end(&mut output)?;
+            let _ = channel.close();
+            let _ = channel.wait_close();
+            Ok((output, channel.exit_status().unwrap_or(-1)))
+        };
+        let result = run();
+        session.set_timeout(2_000);
+        let _ = session.disconnect(None, &t!("conn-session-closed"), None);
+        let (output, status) = result?;
+        let target = self.target.label.clone();
+        let message = match install_key::outcome(&output) {
+            Some(Outcome::Added) => t!("install-key-added", key = &key.name, target = &target),
+            Some(Outcome::Present) => t!("install-key-present", key = &key.name, target = &target),
+            None => {
+                log::info!("{target}: installing the key failed with status {status}");
+                let mut message = t!("install-key-failed", target = &target, status = status);
+                let said = install_key::server_said(&output);
+                if !said.is_empty() {
+                    message.push('\n');
+                    message.push_str(&said);
+                }
+                return Err(Stop::Failed(message));
+            }
+        };
+        log::info!("{target}: key {} installed", key.name);
+        // Before printing: its wakeup tells the app.
+        self.installed.store(true, Ordering::Relaxed);
+        self.print(&format!("\x1b[32m{message}\x1b[0m\n\x1b[2m{}\x1b[0m\n", t!("install-key-close")));
+        match self.wait_choice(None) {
+            Choice::TabClosed => Ok(End::TabClosed),
+            Choice::Retry { .. } | Choice::Close => Ok(End::Exited),
+        }
     }
 
     /// Tell the handle how the forwards are doing, if that changed, and
