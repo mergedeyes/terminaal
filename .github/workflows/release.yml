@@ -57,7 +57,13 @@ jobs:
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
 
+      # The dependencies come built from warm-cache.yml on `main` (a tag's
+      # run can read `main`'s caches). Saved only there: a tag's own cache
+      # would serve no later tag.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+          save-if: false
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
@@ -102,6 +108,9 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: false
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings

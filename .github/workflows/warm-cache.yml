@@ -1,0 +1,105 @@
+# Keeps the release workflow's build cache warm, so a release doesn't
+# compile every dependency from scratch.
+#
+# A tag's run may only restore caches of its own tag or of `main`, and
+# nothing else ran on `main` -- so every release started cold: half an hour
+# for Windows alone, most of it building OpenSSL from source, once for the
+# debug and once for the release profile. This workflow builds the same
+# dependencies on `main` and saves them under the keys release.yml looks
+# for (`shared-key`, same runner, same toolchain step, same environment).
+# release.yml itself only restores.
+#
+# It runs when the dependencies or these workflows change on `main`, and
+# twice a week: GitHub drops a cache nobody touched for 7 days, and a new
+# stable Rust (released on Thursdays) changes the key. When the key still
+# matches, the run only restores the cache -- that keeps it alive -- and
+# builds nothing.
+#
+# Nothing here checks the code: the tests are only built, and Clippy may
+# fail without failing the run -- a failed run saves no cache.
+name: Warm release cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/config.toml
+      - .github/workflows/warm-cache.yml
+      - .github/workflows/release.yml
+  schedule:
+    - cron: "17 3 * * 2,5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cache
+  cancel-in-progress: true
+
+jobs:
+  # Same runner, dependencies and Rust step as the `linux` job in release.yml.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev zlib1g-dev libxkbcommon-dev libwayland-dev
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+
+      # The commands of release.yml: Clippy's checks, the tests and the
+      # release binary each need the dependencies built their own way. A new
+      # lint may fail Clippy; its dependencies are built by then.
+      - name: Clippy
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --locked --no-run
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked
+
+  # Same runner, environment and Rust step as the `windows` job in release.yml.
+  windows:
+    runs-on: windows-latest
+    env:
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+
+      - name: Clippy
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --locked --no-run
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked
