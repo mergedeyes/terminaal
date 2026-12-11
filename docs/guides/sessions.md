@@ -32,6 +32,9 @@ What doesn't come back:
   never goes to several servers without you choosing it.
 - **Search, zoom and the window size.** The window opens at the size from
   Settings → General.
+- **A tab installing a key** ([Install key](ssh-hosts.md#installing-a-key-on-the-server)).
+  It's left out here and when reopening closed tabs – coming back, it would be a
+  plain login to the host.
 
 ## When it's saved
 
