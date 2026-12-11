@@ -5,7 +5,9 @@
 //! default login or any of its others.
 //!
 //! A selected host's stored host key (`known_hosts`) folds out below its
-//! buttons, where it can be removed after asking ([`HostKeys`]).
+//! buttons, where it can be removed after asking ([`HostKeys`]); so does
+//! putting a key from the store on its server ([`InstallView`] →
+//! [`SidebarAction::InstallKey`], see `ssh::install_key`).
 //!
 //! The host form shows what most hosts need -- address, logins, jump
 //! host. Port forwards, synced folders and all other options fold out
@@ -22,7 +24,8 @@ use crate::sftp::sync::{SyncDirection, SyncPair};
 use crate::ssh::options::{
     AddressFamily, Forward, ForwardAgent, ForwardKind, HOST_COLORS, HostKeyCheck, Options, Target, parse_host_color,
 };
-use crate::ssh::{self, Catalog, Host, Login, Protocol, keys, known_hosts};
+use crate::ssh::install_key::KeyToInstall;
+use crate::ssh::{self, Catalog, Host, Login, Protocol, SshTarget, keys, known_hosts};
 use crate::tn5250;
 use crate::ssh::forward::ForwardState;
 use crate::ui::sidebar::{SidebarAction, TabForwards};
@@ -103,6 +106,8 @@ pub struct SshPanel {
     confirm_delete: Option<usize>,
     /// The selected host's known_hosts entries, while shown.
     host_keys: Option<HostKeys>,
+    /// Putting a key on the selected host's server, while shown.
+    install: Option<InstallView>,
     status: Option<Status>,
     /// Every theme's name, for a host's own theme.
     theme_names: Vec<String>,
@@ -120,6 +125,145 @@ struct HostKeys {
     entries: Result<Vec<known_hosts::Entry>, String>,
     /// Removing was clicked once.
     confirm: bool,
+}
+
+/// A login of a saved host, by its place and its user name -- the host
+/// may change while a key is on its way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginRef {
+    /// The host's name.
+    pub host: String,
+    /// In [`Host::all_logins`].
+    pub index: usize,
+    pub user: String,
+}
+
+/// Putting a key on a server ([`SidebarAction::InstallKey`]).
+pub struct InstallRequest {
+    /// The host, logging in with that key alone: once it's there, that
+    /// works without a password; until then the password comes next.
+    pub target: SshTarget,
+    pub key: KeyToInstall,
+    /// The saved host's login that logs in with the key from then on.
+    pub use_key: Option<LoginRef>,
+}
+
+/// Which key goes on the selected host's server, for which login.
+struct InstallView {
+    selection: Selection,
+    /// In [`Host::all_logins`].
+    login: usize,
+    /// The key's name in the store.
+    key: Option<String>,
+    /// That login logs in with the key from then on (saved hosts).
+    use_key: bool,
+}
+
+impl InstallView {
+    fn new(data: &SshData, host: &Host, selection: Selection) -> Self {
+        let mut view = Self { selection, login: 0, key: None, use_key: true };
+        view.pick_key(data, host);
+        view
+    }
+
+    /// The login's own key if it has one, else the one picked so far,
+    /// else the first in the store.
+    fn pick_key(&mut self, data: &SshData, host: &Host) {
+        let known = |name: &String| data.catalog.keys.iter().any(|key| &key.name == name);
+        let own = host.all_logins().get(self.login).and_then(|login| login.key.clone()).filter(known);
+        let kept = self.key.take().filter(known);
+        self.key = own.or(kept).or_else(|| data.catalog.keys.first().map(|key| key.name.clone()));
+    }
+
+    /// The tab's request: `host`, logged in as the chosen login with the
+    /// chosen key.
+    fn request(&self, data: &SshData, host: &Host) -> Result<InstallRequest, String> {
+        let name = self.key.clone().unwrap_or_default();
+        let key = data
+            .catalog
+            .keys
+            .iter()
+            .find(|key| key.name == name)
+            .ok_or_else(|| t!("catalog-key-gone", key = &name, host = &host.name))?;
+        let install = KeyToInstall::of(key)?;
+        let login = host.all_logins().into_iter().nth(self.login).unwrap_or_default();
+        let base = host.with_login(self.login).unwrap_or_else(|| host.clone());
+        let target = data.catalog.target(&Host { key: Some(name.clone()), ..base })?;
+        let saved = matches!(self.selection, Selection::Saved(_));
+        let use_key = (saved && self.use_key && login.key.as_deref() != Some(name.as_str()))
+            .then(|| LoginRef { host: host.name.clone(), index: self.login, user: login.user.clone() });
+        Ok(InstallRequest { target, key: install, use_key })
+    }
+
+    /// `true` when Install was clicked.
+    fn show(&mut self, ui: &mut Ui, data: &SshData, host: &Host) -> bool {
+        let logins = host.all_logins();
+        let (mut install, mut login_changed) = (false, false);
+        ui.add_space(4.0);
+        Frame::group(ui.style()).fill(theme::colors().row).inner_margin(Margin::same(8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(t!("install-key-title")).strong());
+            ui.label(weak(t!("install-key-explain")).size(11.0));
+            ui.add_space(4.0);
+            if data.catalog.keys.is_empty() {
+                ui.label(weak(t!("install-key-no-keys")));
+                return;
+            }
+            if logins.len() > 1 {
+                ui.label(t!("install-key-login"));
+                let current = logins.get(self.login).map(Login::label).unwrap_or_default();
+                ComboBox::from_id_salt("install-key-login").selected_text(current).show_ui(ui, |ui| {
+                    for (i, login) in logins.iter().enumerate() {
+                        login_changed |= ui.selectable_value(&mut self.login, i, login.label()).changed();
+                    }
+                });
+            }
+            ui.label(t!("install-key-key"));
+            ComboBox::from_id_salt("install-key-key").selected_text(self.key.clone().unwrap_or_default()).show_ui(ui, |ui| {
+                for key in &data.catalog.keys {
+                    ui.selectable_value(&mut self.key, Some(key.name.clone()), &key.name);
+                }
+            });
+            let login = logins.get(self.login);
+            match self.selection {
+                Selection::Saved(_) if login.and_then(|login| login.key.as_deref()) != self.key.as_deref() => {
+                    let user = login.map_or_else(ssh::local_user, |login| user_or_local(&login.user));
+                    ui.checkbox(&mut self.use_key, t!("install-key-use", user = user));
+                }
+                Selection::Saved(_) => {}
+                Selection::Config(_) => {
+                    ui.label(weak(t!("install-key-config-note")).size(11.0));
+                }
+            }
+            ui.add_space(4.0);
+            install = ui.add_enabled(self.key.is_some(), egui::Button::new(t!("install-key-start"))).clicked();
+        });
+        if login_changed {
+            self.pick_key(data, host);
+        }
+        install
+    }
+}
+
+/// `user`, or the local user name if it's empty (as `ssh` does).
+fn user_or_local(user: &str) -> String {
+    if user.is_empty() { ssh::local_user() } else { user.to_string() }
+}
+
+/// A key is on `target`'s server now: if `login` is to use it, it does
+/// from now on (saved in hosts.toml). What to tell.
+pub fn key_installed(data: &mut SshData, key: &str, target: &str, login: Option<&LoginRef>) -> Result<String, String> {
+    let Some(login) = login else { return Ok(t!("install-key-done", key = key, target = target)) };
+    let not_set = || t!("install-key-not-set", key = key, target = target, host = &login.host);
+    let Some(index) = data.catalog.saved.iter().position(|host| host.name == login.host) else { return Err(not_set()) };
+    let mut host = data.catalog.saved[index].clone();
+    if !host.set_login_key(login.index, &login.user, key) {
+        return Err(not_set());
+    }
+    let user = user_or_local(&login.user);
+    data.update_hosts(|saved| saved[index] = host)
+        .map(|()| t!("install-key-used", key = key, target = target, user = &user, host = &login.host))
+        .map_err(|err| format!("{}\n{err}", not_set()))
 }
 
 /// What was clicked in the host key view.
@@ -796,7 +940,15 @@ impl SshPanel {
         } else {
             None
         };
-        Self { selected, editor: None, confirm_delete: None, host_keys: None, status: None, theme_names: Vec::new() }
+        Self {
+            selected,
+            editor: None,
+            confirm_delete: None,
+            host_keys: None,
+            install: None,
+            status: None,
+            theme_names: Vec::new(),
+        }
     }
 
     /// The themes a host can pick, after they were (re)loaded.
@@ -808,12 +960,38 @@ impl SshPanel {
         self.status = Some(Status::from_result(result));
     }
 
-    /// Show or hide the host key view for `host`.
+    /// Show or hide the host key view for `host` -- one of it and the
+    /// install view at a time.
     fn toggle_host_keys(&mut self, data: &SshData, host: &Host, selection: Selection) {
         self.host_keys = match &self.host_keys {
             Some(view) if view.selection == selection => None,
             _ => Some(HostKeys::new(data, host, selection)),
         };
+        self.install = None;
+    }
+
+    /// Show or hide the view that puts a key on `host`'s server.
+    fn toggle_install(&mut self, data: &SshData, host: &Host, selection: Selection) {
+        self.install = match &self.install {
+            Some(view) if view.selection == selection => None,
+            _ => Some(InstallView::new(data, host, selection)),
+        };
+        self.host_keys = None;
+    }
+
+    /// The install view, if it's open for `selection`.
+    fn install_ui(&mut self, ui: &mut Ui, data: &SshData, host: &Host, selection: Selection, actions: &mut Vec<SidebarAction>) {
+        let Some(view) = self.install.as_mut().filter(|view| view.selection == selection) else { return };
+        if !view.show(ui, data, host) {
+            return;
+        }
+        match view.request(data, host) {
+            Ok(request) => {
+                actions.push(SidebarAction::InstallKey(Box::new(request)));
+                self.install = None;
+            }
+            Err(err) => self.report(Err(err)),
+        }
     }
 
     /// The host key view, if it's open for `selection`.
@@ -881,6 +1059,7 @@ impl SshPanel {
         {
             self.saved_host_buttons(ui, data, i, host, actions);
             self.host_keys_ui(ui, Selection::Saved(i));
+            self.install_ui(ui, data, host, Selection::Saved(i), actions);
         }
 
         ui.add_space(4.0);
@@ -923,8 +1102,12 @@ impl SshPanel {
                     if ui.button(t!("known-hosts-button")).on_hover_text(t!("known-hosts-button-hint")).clicked() {
                         self.toggle_host_keys(data, host, Selection::Config(i));
                     }
+                    if ui.button(t!("install-key-button")).on_hover_text(t!("install-key-button-hint")).clicked() {
+                        self.toggle_install(data, host, Selection::Config(i));
+                    }
                 });
                 self.host_keys_ui(ui, Selection::Config(i));
+                self.install_ui(ui, data, host, Selection::Config(i), actions);
             }
         }
 
@@ -934,6 +1117,7 @@ impl SshPanel {
             self.selected = Some(selection);
             self.confirm_delete = None;
             self.host_keys = None;
+            self.install = None;
             self.status = None;
         }
         if let Some(host) = adopt {
@@ -960,7 +1144,8 @@ impl SshPanel {
         let confirming = self.confirm_delete == Some(index);
         let logins = host.all_logins();
         let mut connect = None;
-        let (mut edit, mut ask_delete, mut delete, mut cancel_delete, mut show_keys) = (false, false, false, false, false);
+        let (mut edit, mut ask_delete, mut delete, mut cancel_delete) = (false, false, false, false);
+        let (mut show_keys, mut show_install) = (false, false);
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if logins.len() == 1 {
@@ -984,15 +1169,17 @@ impl SshPanel {
                 edit = ui.button("✏").on_hover_text(t!("common-edit")).clicked();
                 ask_delete = ui.button("🗑").on_hover_text(t!("common-delete")).clicked();
             }
-            // An IBM i has no SSH host key.
-            if !host.is_tn5250()
-                && ui.button(t!("known-hosts-button")).on_hover_text(t!("known-hosts-button-hint")).clicked()
-            {
-                show_keys = true;
+            // An IBM i has no SSH host key, nor keys to log in with.
+            if !host.is_tn5250() {
+                show_keys = ui.button(t!("known-hosts-button")).on_hover_text(t!("known-hosts-button-hint")).clicked();
+                show_install = ui.button(t!("install-key-button")).on_hover_text(t!("install-key-button-hint")).clicked();
             }
         });
         if show_keys {
             self.toggle_host_keys(data, host, Selection::Saved(index));
+        }
+        if show_install {
+            self.toggle_install(data, host, Selection::Saved(index));
         }
 
         if let Some(login) = connect {
@@ -1001,6 +1188,7 @@ impl SshPanel {
         if edit {
             self.editor = Some(HostEditor::from_host(host, Some(index)));
             self.host_keys = None;
+            self.install = None;
             self.status = None;
         }
         if ask_delete {
@@ -1735,6 +1923,108 @@ mod tests {
         assert!(host.key.is_none() && host.logins.is_empty() && host.user.is_empty());
         editor.set_protocol(Protocol::Ssh);
         assert_eq!(editor.port, "22");
+    }
+
+    /// A key the request can read: the agent's copy of a fresh one.
+    fn agent_key(name: &str) -> keys::Key {
+        use ssh_key::rand_core::OsRng;
+        use ssh_key::{Algorithm, PrivateKey};
+        let mut public = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap().public_key().clone();
+        public.set_comment("me@laptop");
+        keys::Key { name: name.into(), file: None, agent_key: Some(public.to_openssh().unwrap()), generated: false }
+    }
+
+    #[test]
+    fn installing_a_key_logs_in_with_that_key_alone_and_offers_to_keep_it() {
+        let mut data = data();
+        data.catalog.keys.push(agent_key("laptop"));
+        let host = data.catalog.saved[0].clone();
+        let mut panel = SshPanel::new(&data);
+        panel.toggle_install(&data, &host, Selection::Saved(0));
+        let view = panel.install.as_mut().unwrap();
+        assert_eq!(view.key.as_deref(), Some("work"), "the login's own key first");
+        // Its file can't be read: no tab.
+        assert!(view.request(&data, &host).is_err());
+
+        // The second login (root) has none: the key picked stays.
+        view.key = Some("laptop".into());
+        view.login = 1;
+        view.pick_key(&data, &host);
+        assert_eq!(view.key.as_deref(), Some("laptop"));
+        let request = view.request(&data, &host).unwrap();
+        assert_eq!(request.target.user, "root");
+        let auth = &request.target.auth;
+        assert!(auth.restrict && auth.files.is_empty(), "only that key, then the password");
+        assert_eq!(auth.agent_keys, vec![data.catalog.keys[1].public_blob().unwrap()]);
+        assert_eq!(request.key.name, "laptop");
+        assert!(request.key.line.starts_with("ssh-ed25519 ") && request.key.line.ends_with(" me@laptop"));
+        assert_eq!(request.use_key, Some(LoginRef { host: "a".into(), index: 1, user: "root".into() }));
+        view.use_key = false;
+        assert_eq!(view.request(&data, &host).unwrap().use_key, None);
+
+        // From ~/.ssh/config: the key goes there, the host stays as it is.
+        let config = data.catalog.config[0].clone();
+        panel.toggle_install(&data, &config, Selection::Config(0));
+        let view = panel.install.as_mut().unwrap();
+        assert!(view.selection == Selection::Config(0));
+        view.key = Some("laptop".into());
+        let request = view.request(&data, &config).unwrap();
+        assert_eq!(request.use_key, None);
+        assert!(request.target.auth.files.is_empty(), "not its IdentityFile");
+
+        // One view at a time; another host closes it.
+        panel.toggle_host_keys(&data, &config, Selection::Config(0));
+        assert!(panel.install.is_none() && panel.host_keys.is_some());
+        panel.toggle_install(&data, &config, Selection::Config(0));
+        assert!(panel.install.is_some() && panel.host_keys.is_none());
+        panel.toggle_install(&data, &config, Selection::Config(0));
+        assert!(panel.install.is_none());
+    }
+
+    #[test]
+    fn the_install_view_draws_with_and_without_keys() {
+        let ctx = egui::Context::default();
+        let mut data = data();
+        data.catalog.saved[0].logins.push(Login { user: "deploy".into(), key: None });
+        let mut panel = SshPanel::new(&data);
+        let mut actions = Vec::new();
+        for selection in [Selection::Saved(0), Selection::Config(0)] {
+            for keys in [data.catalog.keys.clone(), Vec::new()] {
+                data.catalog.keys = keys;
+                let host = match selection {
+                    Selection::Saved(i) => data.catalog.saved[i].clone(),
+                    Selection::Config(i) => data.catalog.config[i].clone(),
+                };
+                panel.selected = Some(selection);
+                panel.install = Some(InstallView::new(&data, &host, selection));
+                for _ in 0..2 {
+                    ctx.run_ui(egui::RawInput::default(), |ui| panel.show(ui, &mut data, None, &mut actions))
+                        .drop_without_applying_deltas();
+                }
+                assert!(panel.install.is_some());
+            }
+            data = self::data();
+        }
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn a_key_on_the_server_is_kept_for_its_login_only_while_that_login_is_there() {
+        let mut data = data();
+        assert_eq!(key_installed(&mut data, "work", "me@a.example", None), Ok(t!("install-key-done", key = "work", target = "me@a.example")));
+        for gone in [
+            LoginRef { host: "a".into(), index: 1, user: "admin".into() },
+            LoginRef { host: "a".into(), index: 5, user: "root".into() },
+            LoginRef { host: "renamed".into(), index: 1, user: "root".into() },
+        ] {
+            let err = key_installed(&mut data, "work", "x", Some(&gone)).unwrap_err();
+            assert!(err.contains("inzwischen"), "{err}");
+        }
+        // Saving is refused here: the login stays as it was.
+        let login = LoginRef { host: "a".into(), index: 1, user: "root".into() };
+        let err = key_installed(&mut data, "work", "x", Some(&login)).unwrap_err();
+        assert!(err.contains("hosts.toml"), "{err}");
+        assert_eq!(data.catalog.saved[0].logins[0].key, None);
     }
 
     #[test]

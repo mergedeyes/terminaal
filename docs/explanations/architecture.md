@@ -188,7 +188,7 @@ them back into 5250 keys.
 | `src/terminal/` | Sessions, PTY filter, shell integration, prompts, search, links, hints, vi mode, images (kitty graphics) |
 | `src/sftp/` | SFTP client over the terminal's connection, its session thread (listing, pipelined transfers), editing files locally with sudo, folder sync |
 | `src/tn5250/` | IBM i 5250 terminal: telnet, EBCDIC code pages, screen and fields, drawing it as VT, key decoding, the connection worker |
-| `src/ssh/` | Host catalog, `~/.ssh/config` parser, connection worker, forwards, SOCKS, agent forwarding, keys, `known_hosts` |
+| `src/ssh/` | Host catalog, `~/.ssh/config` parser, connection worker, forwards, SOCKS, agent forwarding, keys, `known_hosts`, putting a key on a server (`install_key.rs`) |
 | `src/ui/` | egui sidebar, settings, SSH/keys/commands panels, files tab, context menu, command palette, the paste, clipboard and update dialogs, splash |
 | `src/update.rs` | Checking the GitHub releases, downloading and replacing the program |
 | `src/shells/` | Shell detection, managed aliases, generated startup files |

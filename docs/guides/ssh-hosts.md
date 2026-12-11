@@ -43,6 +43,20 @@ after the agent tried three or more keys, the error message points you there.
 
 The order follows **PreferredAuthentications** when set.
 
+### Installing a key on the server
+
+**📤 Install key** next to a selected host does what `ssh-copy-id` does: pick a
+key from the Keys section (and the login, if the host has several), click
+**Install key**, and a tab opens that logs in with the password and appends the
+key's public half to `~/.ssh/authorized_keys` on the server. That tab offers
+only the chosen key, then the password; it starts no shell, no forwards and no
+agent forwarding, and closes on <kbd>Enter</kbd>.
+
+With **From now on, log in as … with this key** ticked, the login gets that key
+once it's on the server. Hosts from `~/.ssh/config` stay as they are – adopt the
+host, or add the key there as `IdentityFile`. Step by step in the
+[keys tutorial](../tutorials/02-keys-and-the-agent.md#2-put-the-public-key-on-the-server).
+
 ## Advanced options
 
 ### Connection

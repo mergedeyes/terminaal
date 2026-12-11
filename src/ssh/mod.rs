@@ -20,6 +20,7 @@ mod agent_forward;
 mod agent_pipe;
 pub mod connection;
 pub mod forward;
+pub mod install_key;
 mod socks;
 pub mod keys;
 pub mod known_hosts;
@@ -196,6 +197,22 @@ impl Host {
     /// Index (in [`Host::all_logins`]) of the first login as `user`.
     pub fn login_index(&self, user: &str) -> Option<usize> {
         self.all_logins().iter().position(|login| login.user == user)
+    }
+
+    /// Let login `index` of [`Host::all_logins`] log in with the key
+    /// store's key `key` -- if that's still the login of `user` (the host
+    /// may have changed since). Whether it was.
+    pub fn set_login_key(&mut self, index: usize, user: &str, key: &str) -> bool {
+        let slot = match index {
+            0 if self.user == user => &mut self.key,
+            0 => return false,
+            n => match self.logins.get_mut(n - 1) {
+                Some(login) if login.user == user => &mut login.key,
+                _ => return false,
+            },
+        };
+        *slot = Some(key.to_string());
+        true
     }
 
     /// Whether any login uses the key store's key `name`.
@@ -1160,6 +1177,21 @@ Host *
         host.rename_key("admin", "root-key");
         assert_eq!(host.logins[0].key.as_deref(), Some("root-key"));
         assert_eq!(host.key.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_login_gets_a_key_only_while_it_is_the_same_user() {
+        let mut host = Host::new("web", "web.example");
+        host.user = "jan".into();
+        host.logins = vec![Login { user: "root".into(), key: None }];
+        assert!(host.set_login_key(1, "root", "laptop"));
+        assert_eq!(host.logins[0].key.as_deref(), Some("laptop"));
+        assert!(host.set_login_key(0, "jan", "laptop"));
+        assert_eq!(host.key.as_deref(), Some("laptop"));
+        // The host changed meanwhile: another user there, or no login.
+        assert!(!host.set_login_key(0, "root", "other") && !host.set_login_key(1, "jan", "other"));
+        assert!(!host.set_login_key(2, "root", "other"));
+        assert_eq!((host.key.as_deref(), host.logins[0].key.as_deref()), (Some("laptop"), Some("laptop")));
     }
 
     #[test]

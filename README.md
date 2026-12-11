@@ -204,6 +204,8 @@ files tab, over the terminal's own connection. →
 
 - Generate **Ed25519** keys (optionally with a passphrase), add existing key
   files, or take over keys from your **SSH agent** (e.g. 1Password)
+- **Install a key on a server** like `ssh-copy-id`: log in once with the
+  password, and from then on the login uses the key
 - Copy the public key with one click; renaming a key updates the hosts that use it
 - Only keys generated in Terminaal can have their files deleted, and only after asking
 
@@ -483,6 +485,9 @@ The [`docs/`](docs/README.md) folder goes into detail:
 - Based on libssh2: the server can't listen on a Unix socket, and there's no
   `ControlMaster`
 - Only Ed25519 keys can be generated; existing RSA/ECDSA keys work
+- **Install key** needs a POSIX `sh` on the server (not on Windows servers) and
+  writes `~/.ssh/authorized_keys`, wherever the server's `AuthorizedKeysFile`
+  points
 - `Match exec` in `~/.ssh/config` is never evaluated, on purpose
 - Reconnecting on its own needs a login without prompts (agent, key without
   passphrase); otherwise press <kbd>Enter</kbd> and answer them. A dropped
@@ -567,6 +572,7 @@ The [`docs/`](docs/README.md) folder goes into detail:
 - [x] Resize and swap panes with the keyboard
 - [x] Search: number of matches, optional regex
 - [x] IBM i (AS/400) green screens: a 5250 terminal over telnet and TLS
+- [x] Install a key on a server with one click, like `ssh-copy-id`
 
 </details>
 

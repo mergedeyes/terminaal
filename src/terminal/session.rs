@@ -27,6 +27,7 @@ use crate::shells::launch::Launch;
 use crate::ssh::SshTarget;
 use crate::ssh::connection::{self, SshHandle};
 use crate::ssh::forward::ForwardStatus;
+use crate::ssh::install_key::KeyToInstall;
 use crate::terminal::filtered_pty::FilteredPty;
 use crate::terminal::graphics::{Graphics, SharedGraphics};
 use crate::terminal::listener::EventProxyListener;
@@ -125,6 +126,7 @@ impl TerminalSession {
 
     /// Connect to `target` over SSH. Returns right away -- connecting,
     /// prompts and errors all play out inside the tab.
+    /// `install`: put that key on the server instead of starting a shell.
     pub fn connect_ssh(
         listener: EventProxyListener,
         target: SshTarget,
@@ -132,11 +134,12 @@ impl TerminalSession {
         cell_width: f32,
         cell_height: f32,
         options: TermOptions,
+        install: Option<KeyToInstall>,
     ) -> std::io::Result<Self> {
         let term = new_term(&listener, size, options);
         let graphics = Graphics::new(options.images, (cell_width, cell_height));
-        let handle =
-            connection::spawn(target, term.clone(), listener, window_size(size, cell_width, cell_height), graphics.clone())?;
+        let size = window_size(size, cell_width, cell_height);
+        let handle = connection::spawn(target, term.clone(), listener, size, graphics.clone(), install)?;
         Ok(Self { term, graphics, backend: Backend::Ssh(handle) })
     }
 
@@ -194,6 +197,14 @@ impl TerminalSession {
     pub fn set_forward(&self, index: usize, enabled: bool) {
         if let Backend::Ssh(handle) = &self.backend {
             handle.set_forward(index, enabled);
+        }
+    }
+
+    /// The key this SSH tab was opened to install is on the server now.
+    pub fn key_installed(&self) -> bool {
+        match &self.backend {
+            Backend::Local { .. } | Backend::Tn5250(_) => false,
+            Backend::Ssh(handle) => handle.key_installed(),
         }
     }
 

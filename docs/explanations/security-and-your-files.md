@@ -30,6 +30,7 @@ deliberately doesn't – to keep them safe.
 | Key files | Create new ones (never overwriting an existing file, mode `0600`). Delete them only for keys generated in Terminaal, only after a second confirmation, and only if no other entry uses the file |
 | Your shell configs (`.bashrc`, `.zshrc`, fish config) | Never touched. Terminaal's aliases and integration live in separate files that only Terminaal loads |
 | `hosts.toml`, `keys.toml`, `snippets.toml` | Rewritten whole, atomically. If one can't be read, Terminaal refuses to save over it |
+| `~/.ssh/authorized_keys` on a server | Only when you click **Install key**: append the key's public line, after a line break if the file lacks one – unless the key is in it already. A missing `~/.ssh` is created `0700`, a missing file `0600`; existing ones keep their mode |
 | Files on a server (SFTP) | Copies never overwrite: a taken name gets a number. Deleting asks twice; on this computer it moves to the trash, on the server it's final (folders with everything in them, symlinks inside removed, not followed). Edited files are uploaded only after checking nobody changed them meanwhile, written next to the original and renamed over it (or in place where that would change the owner) |
 | Synced folders (both sides) | Files are replaced by the other side's newer version and, only where you switched it on, deleted – see [Folder sync](#folder-sync) |
 
