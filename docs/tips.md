@@ -119,7 +119,9 @@
   `~/.config/terminaal/themes/` and click **Reload**.
 - **Readable translucency:** opacity around 0.85–0.92 with blur keeps text crisp
   while showing the desktop. Going lower for the console? The interface keeps its
-  own **Interface opacity**, so the tab bar and sidebar stay readable.
+  own **Interface opacity**, so the tab bar and sidebar stay readable, and on
+  COSMIC **Adjust colors to the wallpaper** lifts text a bright wallpaper would
+  wash out.
 - **On COSMIC**, pick the **COSMIC** theme and change your desktop's accent color –
   Terminaal follows immediately.
 

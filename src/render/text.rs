@@ -145,6 +145,19 @@ impl TextRendererState {
         self.font_system.db().with_face_data(id, |data, index| (data.to_vec(), index))
     }
 
+    /// The bold face of `family` (`None`: the desktop's sans-serif), for
+    /// headings. `None` if the family has no bold face: the closest match
+    /// a query returns would be the regular one.
+    pub fn bold_face_data(&self, family: Option<&str>) -> Option<(Vec<u8>, u32)> {
+        let families = [family.map_or(fontdb::Family::SansSerif, fontdb::Family::Name)];
+        let db = self.font_system.db();
+        let id = db.query(&fontdb::Query { families: &families, weight: fontdb::Weight::BOLD, ..fontdb::Query::default() })?;
+        if db.face(id)?.weight < fontdb::Weight::SEMIBOLD {
+            return None;
+        }
+        db.with_face_data(id, |data, index| (data.to_vec(), index))
+    }
+
     fn face_id(&self, family: &str) -> Option<fontdb::ID> {
         let families = [fontdb::Family::Name(family)];
         self.font_system.db().query(&fontdb::Query { families: &families, ..fontdb::Query::default() })

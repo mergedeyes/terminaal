@@ -84,6 +84,10 @@ pub struct Config {
     pub silence_secs: u64,
     /// Show the clickable tab bar along the top of the window.
     pub tab_bar: bool,
+    /// No title bar from the desktop: minimize, maximize and close sit at
+    /// the right end of the tab bar, as in COSMIC's own windows. Needs the
+    /// tab bar; not on Windows.
+    pub integrated_title_bar: bool,
     /// Shell new tabs start with, e.g. `/usr/bin/fish`. Unset: `$SHELL`.
     pub shell: Option<PathBuf>,
     /// Show the sidebar on startup (toggle with Ctrl+Shift+B).
@@ -130,6 +134,11 @@ pub struct Config {
     /// Blur what shines through a see-through window, where the compositor
     /// can.
     pub blur: bool,
+    /// In a see-through window on COSMIC, keep text readable over the
+    /// wallpaper: what a bright picture behind it would wash out gets
+    /// lighter (darker on a light theme), just as much as it needs
+    /// (`theme::wallpaper`, `render::palette::Palette::over_wallpaper`).
+    pub adapt_to_wallpaper: bool,
     /// Send a built-in command (`crate::commands`) to the shell right
     /// away, Enter included; off types it into the prompt instead.
     pub commands_run: bool,
@@ -199,6 +208,7 @@ impl Default for Config {
             opacity: 1.0,
             ui_opacity: None,
             blur: true,
+            adapt_to_wallpaper: true,
             font_size: 15.0,
             line_height_factor: 1.25,
             padding: 8.0,
@@ -219,6 +229,7 @@ impl Default for Config {
             notify_after_secs: 10,
             silence_secs: 15,
             tab_bar: true,
+            integrated_title_bar: false,
             shell: None,
             sidebar: true,
             sidebar_width: 300.0,
@@ -509,6 +520,7 @@ impl Config {
             Setting::NotifyAfter(secs) => self.notify_after_secs = secs,
             Setting::SilenceAfter(secs) => self.silence_secs = secs.max(1),
             Setting::TabBar(on) => self.tab_bar = on,
+            Setting::IntegratedTitleBar(on) => self.integrated_title_bar = on,
             Setting::Sidebar(on) => self.sidebar = on,
             Setting::SidebarWidth(width) => self.sidebar_width = width,
             Setting::Splash(on) => self.splash = on,
@@ -519,6 +531,7 @@ impl Config {
             Setting::Opacity(opacity) => self.opacity = opacity,
             Setting::UiOpacity(opacity) => self.ui_opacity = opacity,
             Setting::Blur(on) => self.blur = on,
+            Setting::AdaptToWallpaper(on) => self.adapt_to_wallpaper = on,
             Setting::CommandsRun(on) => self.commands_run = on,
             Setting::CommandsAssumeYes(on) => self.commands_assume_yes = on,
             Setting::CommandsWarned(on) => self.commands_warned = on,
@@ -583,6 +596,7 @@ pub enum Setting {
     /// Seconds without output a watched terminal counts as quiet after.
     SilenceAfter(u64),
     TabBar(bool),
+    IntegratedTitleBar(bool),
     /// Show the sidebar at start.
     Sidebar(bool),
     SidebarWidth(f32),
@@ -596,6 +610,8 @@ pub enum Setting {
     /// The panels' opacity; `None`: the theme's.
     UiOpacity(Option<f32>),
     Blur(bool),
+    /// Keep text readable over the wallpaper.
+    AdaptToWallpaper(bool),
     /// Run built-in commands right away instead of typing them out.
     CommandsRun(bool),
     CommandsAssumeYes(bool),
@@ -634,6 +650,7 @@ impl Setting {
             Self::NotifyAfter(secs) => set_value(doc, "notify_after_secs", int(secs)),
             Self::SilenceAfter(secs) => set_value(doc, "silence_secs", int(secs)),
             Self::TabBar(on) => set_value(doc, "tab_bar", on),
+            Self::IntegratedTitleBar(on) => set_value(doc, "integrated_title_bar", on),
             Self::Sidebar(on) => set_value(doc, "sidebar", on),
             Self::SidebarWidth(width) => set_value(doc, "sidebar_width", float(width.into())),
             Self::Splash(on) => set_value(doc, "splash", on),
@@ -645,6 +662,7 @@ impl Setting {
             Self::UiOpacity(Some(opacity)) => set_value(doc, "ui_opacity", float(opacity.into())),
             Self::UiOpacity(None) => drop(doc.remove("ui_opacity")),
             Self::Blur(on) => set_value(doc, "blur", on),
+            Self::AdaptToWallpaper(on) => set_value(doc, "adapt_to_wallpaper", on),
             Self::CommandsRun(on) => set_value(doc, "commands_run", on),
             Self::CommandsAssumeYes(on) => set_value(doc, "commands_assume_yes", on),
             Self::CommandsWarned(on) => set_value(doc, "commands_warned", on),
@@ -777,6 +795,7 @@ mod tests {
             Setting::ScrollbackLines(20_000),
             Setting::WindowSize { width: 1200.4, height: 700.0 },
             Setting::TabBar(false),
+            Setting::IntegratedTitleBar(true),
             Setting::CursorBlinkInterval(450),
             Setting::Notifications(false),
             Setting::NotifyAfter(30),
@@ -786,6 +805,7 @@ mod tests {
             Setting::SelectPathSegments(true),
             Setting::Scrollbar(false),
             Setting::Blur(false),
+            Setting::AdaptToWallpaper(false),
             Setting::CommandsRun(false),
             Setting::CommandsAssumeYes(true),
             Setting::CommandsWarned(true),
@@ -814,6 +834,7 @@ mod tests {
         assert_eq!(config.scrollback_lines, 20_000);
         assert_eq!((config.default_width, config.default_height), (1200.0, 700.0));
         assert!(!config.tab_bar);
+        assert!(config.integrated_title_bar);
         assert_eq!(config.cursor_blink_interval_ms, 450);
         assert!(!config.notifications);
         assert_eq!(config.notify_after_secs, 30);
@@ -823,6 +844,7 @@ mod tests {
         assert!(config.select_path_segments);
         assert!(!config.scrollbar);
         assert!(!config.blur);
+        assert!(!config.adapt_to_wallpaper);
         assert!(!config.commands_run);
         assert!(config.commands_assume_yes);
         assert!(!config.paste_warning);

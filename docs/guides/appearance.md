@@ -43,10 +43,18 @@ On the COSMIC desktop there's a **COSMIC** theme built from your desktop theme:
 
 - Background and text from COSMIC's background colors, the ANSI colors from its
   palette, the cursor in your accent color
+- Text kept readable on that background: COSMIC's palette wasn't made for a
+  console – its grey (what programs use for secondary text) has too little
+  contrast on the dark backgrounds, its colors wash out on the light ones. Text
+  right on the background gets lighter (on a light theme darker) until it
+  reaches 4.5:1, dimmed text 3:1. Text on a background of its own – a selected
+  row, a status bar – keeps the colors the program chose
 - The interface like COSMIC's own panels – with frosted glass on, as see-through
-  as they are (85 %)
+  as they are
 - Follows changes live – switching between light and dark, a new accent color –
   without restarting
+- With [window buttons in the tab bar](#window-buttons-in-the-tab-bar), the
+  buttons in COSMIC's own colors
 
 It doesn't copy COSMIC's "frosted" window look; use translucency below for that.
 
@@ -71,6 +79,17 @@ light. More in [Terminaal on Windows](windows.md#the-look).
   COSMIC and other compositors with `ext-background-effect`, and on KDE. On
   Windows it's Acrylic: Windows 11 22H2 or newer, a graphics card, and Windows'
   transparency effects on.
+- **Adjust colors to the wallpaper** (Linux, on by default): behind a
+  see-through window, a bright wallpaper makes the background lighter, and grey
+  or colored text fades into it. With this on, Terminaal looks at COSMIC's
+  wallpaper – again whenever it changes, a slideshow too – and makes text right
+  on the background lighter (with a light theme darker) where it would fall
+  below 4.5:1 (dimmed text 3:1), or below what it has on the solid background
+  if that's less. Where the window sits isn't known, so the wallpaper's
+  brightest tenth counts. Colored text keeps its color and only gets brighter;
+  it turns paler only once it can't get any brighter. On a very bright picture,
+  grey text can end up nearly white. Text on a background of its own isn't
+  touched; other desktops don't say what their wallpaper is.
 
 On Linux translucency needs **Wayland**. On X11 the window stays opaque, and the
 settings say so. On Windows it works everywhere.
@@ -91,8 +110,34 @@ A font that's no longer installed falls back to the default; the list marks it
 - **Padding** around the terminal grid (0–40 px)
 - **Sidebar width** – applies when you let go of the slider
 - **Show tab bar**
+- **Window buttons in the tab bar** – see below
 - **Cursor:** blinking on/off and interval
 
 Window size at start, showing the sidebar at start and the start-up animation are
 under **Settings → General** and apply at the next start. **Use current** takes
 the window's current size.
+
+## Window buttons in the tab bar
+
+On Linux, **Settings → Appearance → Window buttons in the tab bar** drops the
+desktop's title bar and puts minimize, maximize and close at the right end of the
+tab bar instead – one bar less, and nothing that only repeats the tab's title.
+It needs the tab bar, and applies immediately.
+
+The buttons follow COSMIC's settings the way COSMIC's own apps draw them: which
+buttons are shown (**Window controls** under **Settings → Desktop → Window
+management** there), the interface density, the icon theme, spacing and
+rounding – and with the **COSMIC** theme its colors too. With any other theme the
+colors come from that theme; on other desktops the buttons look like COSMIC's
+defaults.
+
+Without the title bar:
+
+- **Move** the window by dragging the empty part of the tab bar, right of the
+  tabs
+- **Double-click** it to maximize or restore
+- **Right-click** it for the desktop's window menu
+- **Resize** at the window's edges and corners (8 px wide, inside the window)
+
+The area above the sidebar doesn't move the window. If something goes wrong,
+turn the option off, or set `integrated_title_bar = false` in `config.toml`.

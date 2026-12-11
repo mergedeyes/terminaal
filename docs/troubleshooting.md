@@ -71,8 +71,20 @@ Harmless – colors are correct.
 Translucency needs Wayland; on X11 the window stays opaque. Also check the
 settings: the page says when the driver or compositor doesn't offer it.
 
+**Grey or colored text is hard to read over a bright wallpaper.**
+Behind a see-through window, a bright wallpaper lightens the background.
+**Settings → Appearance → Adjust colors to the wallpaper** keeps text readable
+over COSMIC's wallpaper; on other desktops, raise **Opacity** (0.8 and up keeps
+most wallpapers out of the way).
+
 **No blur behind the window.**
 Blur needs a compositor with `ext-background-effect` (COSMIC) or KDE.
+
+**The window has no title bar.**
+**Window buttons in the tab bar** is on (Settings → Appearance): move the window
+by the empty part of the tab bar, right-click it for the window menu. Turning off
+the tab bar brings the title bar back too, and so does `integrated_title_bar =
+false` in `config.toml`.
 
 **Text looks misaligned with the cursor.**
 Choose a real monospace font under Settings → Appearance → Console.

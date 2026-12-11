@@ -216,9 +216,13 @@ files tab, over the terminal's own connection. →
 
 - **Themes** for console and interface alike: seven built in, and your own in
   Alacritty's format (its themes work as they are)
-- A **COSMIC theme** that follows the desktop's colors, light/dark and accent live
+- A **COSMIC theme** that follows the desktop's colors, light/dark and accent live,
+  with grey and colored text kept readable on its background
 - A **see-through window**, frosted on COSMIC (and other compositors with
-  `ext-background-effect`) and KDE
+  `ext-background-effect`) and KDE – on COSMIC its text adjusts to the
+  wallpaper, so a bright picture (or a slideshow) doesn't wash it out
+- Optional **window buttons in the tab bar** instead of the desktop's title bar,
+  drawn the way COSMIC draws them – its icons, spacing and colors
 - Your choice of **console font** and **menu font**
 - **Every keyboard shortcut configurable**, several per action if you like
 - **English and German**, following your locale or set in the settings
@@ -420,6 +424,7 @@ images = true                 # programs may show images (kitty graphics protoco
 clipboard_read = "ask"        # programs reading the clipboard: "never", "ask" or "always"
 silence_secs = 15             # a terminal watched for silence is quiet after this long
 tab_bar = true
+integrated_title_bar = false  # Linux: window buttons in the tab bar, no title bar
 sidebar = true                # show the sidebar at start
 sidebar_width = 300.0
 splash = true                 # start-up animation
@@ -436,6 +441,7 @@ opacity = 1.0                 # below 1 the window is see-through (0.2–1.0)
 # ui_opacity = 0.85           # tab bar, sidebar, settings in a see-through window
                               # (default: the theme's, else 0.85)
 blur = true                   # blur what's behind a see-through window
+adapt_to_wallpaper = true     # keep text readable over COSMIC's wallpaper
 commands_run = true           # command buttons run at once; off: typed into the prompt
 commands_assume_yes = false   # let them skip confirmations (-y, --noconfirm)
 # system = "debian"           # what the built-in commands build for
@@ -470,7 +476,11 @@ The [`docs/`](docs/README.md) folder goes into detail:
 
 **Platform**
 - Linux and Windows; no macOS
-- A see-through window needs Wayland on Linux; on X11 it stays opaque
+- A see-through window needs Wayland on Linux; on X11 it stays opaque. Text
+  adjusts to the wallpaper only on COSMIC, and to the whole picture – where the
+  window sits isn't known
+- Window buttons in the tab bar: Linux only, and only with the tab bar shown; the
+  window moves by the empty part of the tab bar, not above the sidebar
 - The drop-down window needs a Wayland desktop with the layer shell (not GNOME);
   on X11 it's an always-on-top window. It takes no dropped files and no input
   method (dead keys work)
@@ -573,11 +583,10 @@ The [`docs/`](docs/README.md) folder goes into detail:
 - [x] Search: number of matches, optional regex
 - [x] IBM i (AS/400) green screens: a 5250 terminal over telnet and TLS
 - [x] Install a key on a server with one click, like `ssh-copy-id`
+- [x] An integrated title bar: window buttons in the tab bar instead of the desktop's title bar
+- [x] Text that stays readable: the COSMIC theme's greys and colors, and text over a bright wallpaper on COSMIC
 
 </details>
-
-**Everyday comfort**
-- [ ] An integrated title bar: window buttons in the tab bar instead of the desktop's title bar
 
 **SSH**
 - [ ] Folders and tags for hosts, search in the sidebar

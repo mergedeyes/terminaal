@@ -16,7 +16,7 @@ egui-winit = "0.36.2"
 env_logger = "0.11.11"
 fluent-bundle = "0.16.0"
 glyphon = "0.12.0"
-image = { version = "0.25", default-features = false, features = ["gif"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2.189"
 # The same libssh2 ssh2 builds; for the agent forwarding callback, which
 # ssh2 doesn't expose (ssh::agent_forward).
@@ -46,6 +46,7 @@ unic-langid = "0.9.6"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 wgpu = "30.0.1"
 winit = "0.30.13"
+resvg = { version = "0.45", default-features = false }
 
 # Wayland: blur, the drop-down window's layer surface and keyboard. Linux
 # and the BSDs only; on Windows these modules aren't built.
@@ -148,6 +149,20 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.weezl]
+opt-level = 3
+
+# The wallpaper's decoders (`theme::wallpaper`): they read a 4K picture
+# whenever a slideshow moves on.
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.png]
 opt-level = 3
 
 [dev-dependencies]

@@ -7,3 +7,4 @@ pub mod scrollbar;
 pub mod search_bar;
 pub mod tab_bar;
 pub mod text;
+pub mod window_buttons;

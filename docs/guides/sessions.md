@@ -66,7 +66,7 @@ Terminaal never restores the session and never saves it.
 
 ## Turning it off
 
-Untick **Restore last session** under Settings → General, or set
+Switch off **Restore last session** under Settings → General, or set
 `restore_session = false` in `config.toml`. Turning it off deletes the saved
 session. From then on Terminaal starts with one tab.
 
