@@ -44,7 +44,7 @@ const VERSIONS: [&str; 2] = ["v2", "v1"];
 /// A change to the theme usually touches many files at once; [`watch`]
 /// waits until none has changed for this long.
 #[cfg(unix)]
-const SETTLE_MS: i32 = 200;
+pub(super) const SETTLE_MS: i32 = 200;
 
 /// Where COSMIC's config lives: the user's, then the system's defaults.
 #[derive(Clone, Debug)]
@@ -161,6 +161,10 @@ fn build(roots: &Roots, component: &str) -> Result<Theme, String> {
         normal,
         bright,
         dim: normal.map(|c| mix(c, bg, 0.35)),
+        // COSMIC's mid grey, the console's bright black, has 2.9:1 on its
+        // dark backgrounds, and its accent colors were picked for the dark
+        // ones: on a light background they wash out.
+        min_contrast: super::READABLE,
     };
     let ui = UiColors {
         background: panel,
@@ -369,7 +373,7 @@ pub fn watch(roots: &Roots, changed: impl Fn() + Send + 'static) {
 /// Whether `fd` has something to read within `ms` milliseconds (-1:
 /// however long it takes).
 #[cfg(unix)]
-fn readable_within(fd: libc::c_int, ms: libc::c_int) -> bool {
+pub(super) fn readable_within(fd: libc::c_int, ms: libc::c_int) -> bool {
     let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
     loop {
         match unsafe { libc::poll(&mut poll, 1, ms) } {
@@ -383,7 +387,7 @@ fn readable_within(fd: libc::c_int, ms: libc::c_int) -> bool {
 
 /// Read (and drop) the pending inotify events; `false` if that failed.
 #[cfg(unix)]
-fn drain(fd: libc::c_int, buf: &mut [u8]) -> bool {
+pub(super) fn drain(fd: libc::c_int, buf: &mut [u8]) -> bool {
     loop {
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
         if n > 0 {
@@ -404,7 +408,7 @@ pub fn watch(_roots: &Roots, _changed: impl Fn() + Send + 'static) {}
 /// tuples, lists, numbers, bools, strings and bare identifiers (`None`,
 /// enum variants). `Some(x)` and named structs lose their name.
 #[derive(Clone, Debug, PartialEq)]
-enum Value {
+pub(super) enum Value {
     Number(f64),
     Bool(bool),
     Text(String),
@@ -414,7 +418,7 @@ enum Value {
 }
 
 impl Value {
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let mut parser = Parser { chars: text.chars().peekable() };
         let value = parser.value()?;
         parser.skip_blank();

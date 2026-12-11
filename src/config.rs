@@ -134,6 +134,11 @@ pub struct Config {
     /// Blur what shines through a see-through window, where the compositor
     /// can.
     pub blur: bool,
+    /// In a see-through window on COSMIC, keep text readable over the
+    /// wallpaper: what a bright picture behind it would wash out gets
+    /// lighter (darker on a light theme), just as much as it needs
+    /// (`theme::wallpaper`, `render::palette::Palette::over_wallpaper`).
+    pub adapt_to_wallpaper: bool,
     /// Send a built-in command (`crate::commands`) to the shell right
     /// away, Enter included; off types it into the prompt instead.
     pub commands_run: bool,
@@ -203,6 +208,7 @@ impl Default for Config {
             opacity: 1.0,
             ui_opacity: None,
             blur: true,
+            adapt_to_wallpaper: true,
             font_size: 15.0,
             line_height_factor: 1.25,
             padding: 8.0,
@@ -525,6 +531,7 @@ impl Config {
             Setting::Opacity(opacity) => self.opacity = opacity,
             Setting::UiOpacity(opacity) => self.ui_opacity = opacity,
             Setting::Blur(on) => self.blur = on,
+            Setting::AdaptToWallpaper(on) => self.adapt_to_wallpaper = on,
             Setting::CommandsRun(on) => self.commands_run = on,
             Setting::CommandsAssumeYes(on) => self.commands_assume_yes = on,
             Setting::CommandsWarned(on) => self.commands_warned = on,
@@ -603,6 +610,8 @@ pub enum Setting {
     /// The panels' opacity; `None`: the theme's.
     UiOpacity(Option<f32>),
     Blur(bool),
+    /// Keep text readable over the wallpaper.
+    AdaptToWallpaper(bool),
     /// Run built-in commands right away instead of typing them out.
     CommandsRun(bool),
     CommandsAssumeYes(bool),
@@ -653,6 +662,7 @@ impl Setting {
             Self::UiOpacity(Some(opacity)) => set_value(doc, "ui_opacity", float(opacity.into())),
             Self::UiOpacity(None) => drop(doc.remove("ui_opacity")),
             Self::Blur(on) => set_value(doc, "blur", on),
+            Self::AdaptToWallpaper(on) => set_value(doc, "adapt_to_wallpaper", on),
             Self::CommandsRun(on) => set_value(doc, "commands_run", on),
             Self::CommandsAssumeYes(on) => set_value(doc, "commands_assume_yes", on),
             Self::CommandsWarned(on) => set_value(doc, "commands_warned", on),
@@ -795,6 +805,7 @@ mod tests {
             Setting::SelectPathSegments(true),
             Setting::Scrollbar(false),
             Setting::Blur(false),
+            Setting::AdaptToWallpaper(false),
             Setting::CommandsRun(false),
             Setting::CommandsAssumeYes(true),
             Setting::CommandsWarned(true),
@@ -833,6 +844,7 @@ mod tests {
         assert!(config.select_path_segments);
         assert!(!config.scrollbar);
         assert!(!config.blur);
+        assert!(!config.adapt_to_wallpaper);
         assert!(!config.commands_run);
         assert!(config.commands_assume_yes);
         assert!(!config.paste_warning);

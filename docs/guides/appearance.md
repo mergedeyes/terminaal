@@ -43,6 +43,12 @@ On the COSMIC desktop there's a **COSMIC** theme built from your desktop theme:
 
 - Background and text from COSMIC's background colors, the ANSI colors from its
   palette, the cursor in your accent color
+- Text kept readable on that background: COSMIC's palette wasn't made for a
+  console – its grey (what programs use for secondary text) has too little
+  contrast on the dark backgrounds, its colors wash out on the light ones. Text
+  right on the background gets lighter (on a light theme darker) until it
+  reaches 4.5:1, dimmed text 3:1. Text on a background of its own – a selected
+  row, a status bar – keeps the colors the program chose
 - The interface like COSMIC's own panels – with frosted glass on, as see-through
   as they are
 - Follows changes live – switching between light and dark, a new accent color –
@@ -73,6 +79,16 @@ light. More in [Terminaal on Windows](windows.md#the-look).
   COSMIC and other compositors with `ext-background-effect`, and on KDE. On
   Windows it's Acrylic: Windows 11 22H2 or newer, a graphics card, and Windows'
   transparency effects on.
+- **Adjust colors to the wallpaper** (Linux, on by default): behind a
+  see-through window, a bright wallpaper makes the background lighter, and grey
+  or colored text fades into it. With this on, Terminaal looks at COSMIC's
+  wallpaper – again whenever it changes, a slideshow too – and makes text right
+  on the background lighter (with a light theme darker) where it would fall
+  below 4.5:1 (dimmed text 3:1), or below what it has on the solid background
+  if that's less. Where the window sits isn't known, so the wallpaper's
+  brightest tenth counts. On a very bright picture, grey text can end up nearly
+  white. Text on a background of its own isn't touched; other desktops don't
+  say what their wallpaper is.
 
 On Linux translucency needs **Wayland**. On X11 the window stays opaque, and the
 settings say so. On Windows it works everywhere.

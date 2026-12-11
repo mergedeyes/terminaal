@@ -233,7 +233,15 @@ pub fn build_frame<T: EventListener>(
             fg = label_fg.unwrap_or(fg);
         }
 
-        if bg != default_bg {
+        // Text right on the background -- the one that may be see-through
+        // -- is kept readable (`Palette::readable`). A background of its
+        // own is drawn solid, and the program chose its text for it.
+        let on_background = bg == default_bg;
+        if on_background {
+            fg = palette.readable(fg, cell.flags.contains(Flags::DIM));
+        }
+
+        if !on_background {
             quads.push(QuadInstance {
                 offset: [origin_x + col as f32 * cell_w, origin_y + row as f32 * cell_h],
                 size: [cell_w, cell_h],
@@ -260,7 +268,10 @@ pub fn build_frame<T: EventListener>(
             underline(quads, 0.0, fg);
         } else if cell.flags.intersects(Flags::ALL_UNDERLINES) && !cell.flags.contains(Flags::HIDDEN) {
             let color = match cell.underline_color() {
-                Some(color) if !selected && !matched => palette.resolve(color, content.colors),
+                Some(color) if !selected && !matched => {
+                    let color = palette.resolve(color, content.colors);
+                    if on_background { palette.readable(color, false) } else { color }
+                }
                 _ => fg,
             };
             underline(quads, 0.0, color);
@@ -553,6 +564,43 @@ mod tests {
         assert_eq!(quads_for("\x1b[4:2mab").len(), 4, "double: two lines per cell");
         assert_eq!(quads_for("\x1b[4:3mab").len(), 2, "curly: drawn straight");
         assert!(quads_for("\x1b[4;8mab").is_empty(), "hidden text shows no line");
+    }
+
+    #[test]
+    fn only_text_on_the_background_is_lifted() {
+        use alacritty_terminal::event::VoidListener;
+        use alacritty_terminal::term::Config;
+        use alacritty_terminal::vte::ansi::Processor;
+
+        use crate::terminal::GridSize;
+
+        // A dark theme whose grey (bright black) is hard to read on it.
+        let grey = Rgb { r: 0x63, g: 0x63, b: 0x63 };
+        let mut colors = crate::theme::Themes::builtin().get(None).terminal;
+        colors.background = Rgb { r: 0x2e, g: 0x13, b: 0x15 };
+        colors.bright[0] = grey;
+        colors.min_contrast = crate::theme::READABLE;
+        let palette = Palette::new(&colors);
+
+        // Grey text on the background, grey text on blue, white on a grey
+        // bar (TUIs mark the selected row like that).
+        let size = GridSize { columns: 20, screen_lines: 3 };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let output = "\x1b[90mdim\x1b[0m\r\n\x1b[90;44mon blue\x1b[0m\r\n\x1b[97;100mbar\x1b[0m";
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, output.as_bytes());
+        let geometry = GridGeometry { origin_x: 0.0, origin_y: 0.0, cell: CellMetrics { width: 10.0, height: 20.0 } };
+        let mut quads = Vec::new();
+        let rows = build_frame(&term, None, Highlights::default(), CursorStyle::Hidden, &palette, &mut quads, geometry);
+        let color = |row: usize| {
+            let (r, g, b, _, _) = rows.iter().find(|(at, _)| *at == row).unwrap().1.runs[0].1;
+            Rgb { r, g, b }
+        };
+        assert_eq!(color(0), palette.readable(grey, false));
+        assert_ne!(color(0), grey);
+        assert_eq!(color(1), grey, "on a background of its own");
+        // The grey bar itself stays the theme's grey.
+        let bar = to_linear(grey, 1.0);
+        assert!(quads.iter().any(|quad| quad.offset[1] == 40.0 && quad.color == bar));
     }
 
     #[test]

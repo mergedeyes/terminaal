@@ -760,6 +760,18 @@ fn transparency(ui: &mut Ui, view: &SettingsView, actions: &mut Vec<SidebarActio
     if support.x11 {
         note(ui, t!("settings-transparency-x11"));
     }
+
+    // The wallpaper comes from COSMIC.
+    if cfg!(not(windows)) {
+        ui.add_space(4.0);
+        let moved = ui
+            .add_enabled_ui(support.supported && config.opacity() < 1.0, |ui| {
+                checkbox(ui, t!("settings-adapt-to-wallpaper"), "adapt_to_wallpaper", config.adapt_to_wallpaper)
+            })
+            .inner;
+        change(actions, moved.map(|_| true), Setting::AdaptToWallpaper(moved.unwrap_or(config.adapt_to_wallpaper)));
+        note(ui, t!("settings-adapt-to-wallpaper-hint"));
+    }
 }
 
 /// The console colors of `current` as a strip of small squares:

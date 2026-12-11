@@ -14,6 +14,7 @@
 //! colors; whatever it leaves out is derived from the console's.
 
 pub mod cosmic;
+pub mod wallpaper;
 pub mod windows;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +27,13 @@ use crate::i18n::t;
 
 /// The theme used when none is configured, or the configured one is gone.
 pub const DEFAULT: &str = "Terminaal";
+
+/// The contrast ratio text needs to be read comfortably -- WCAG's AA level
+/// for normal text. See [`TerminalColors::min_contrast`].
+pub const READABLE: f32 = 4.5;
+/// The same for dimmed text (SGR 2), which is meant to step back: WCAG's
+/// level for large text.
+pub const READABLE_DIM: f32 = 3.0;
 
 /// Name and file of every built-in theme, [`DEFAULT`] first.
 const BUILTIN: [(&str, &str); 7] = [
@@ -79,6 +87,12 @@ pub struct TerminalColors {
     pub normal: [Rgb; 8],
     pub bright: [Rgb; 8],
     pub dim: [Rgb; 8],
+    /// The least contrast text right on the background gets, lifted to it
+    /// as it's drawn (`render::palette`); dimmed text at most
+    /// [`READABLE_DIM`]. 1 leaves the colors as they are -- a theme file's
+    /// colors are its author's choice; only the COSMIC theme, built from
+    /// a palette nobody picked for a console, asks for [`READABLE`].
+    pub min_contrast: f32,
 }
 
 /// The chrome's colors, sRGB.
@@ -203,6 +217,7 @@ impl Theme {
             normal,
             bright,
             dim: dim_colors,
+            min_contrast: 1.0,
         };
 
         let u = &file.ui;

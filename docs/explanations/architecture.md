@@ -50,7 +50,10 @@ contribute, or just wonder why it behaves the way it does.
 1. **UI pass:** egui lays out the sidebar and settings.
 2. **Build:** under the terminal's lock, Terminaal walks the visible cells once,
    pushing background quads and copying each row's text and style runs. The lock
-   is held only for this copy.
+   is held only for this copy. Text right on the background is lifted to the
+   contrast it needs here (the COSMIC theme's minimum, a bright wallpaper behind
+   a see-through window) – a table lookup and a comparison per cell; the target
+   is worked out once, when the theme or the wallpaper changes.
 3. **Shape:** after releasing the lock, each row is turned into positioned
    glyphs – but rows are cached by their content, so a row that didn't change,
    or only scrolled, is never shaped again. Shaping is by far the most expensive
@@ -194,7 +197,7 @@ them back into 5250 keys.
 | `src/update.rs` | Checking the GitHub releases, downloading and replacing the program |
 | `src/shells/` | Shell detection, managed aliases, generated startup files |
 | `src/commands.rs`, `src/snippets.rs` | Built-in commands, your own commands |
-| `src/theme.rs`, `src/theme/cosmic.rs`, `src/theme/windows.rs` | Themes, the COSMIC theme (and how COSMIC draws window buttons) and its file watcher, the Windows theme and its registry watcher |
+| `src/theme.rs`, `src/theme/cosmic.rs`, `src/theme/wallpaper.rs`, `src/theme/windows.rs` | Themes, the COSMIC theme (and how COSMIC draws window buttons) and its file watcher, COSMIC's wallpaper and how bright it is, the Windows theme and its registry watcher |
 | `src/platform/` | What differs between Unix and Windows underneath: local socket pairs and polling, locks, file modes, the trash, links, the program running in a tab, Unix sockets on Windows |
 | `build.rs`, `installer/` | Windows: the exe's icon and version info; the Inno Setup script |
 | `src/shortcuts.rs`, `src/config.rs`, `src/i18n.rs` | Shortcuts, config, translations |

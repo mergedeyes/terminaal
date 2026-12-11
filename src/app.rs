@@ -79,7 +79,8 @@ use crate::render::search_bar::{SearchBar, SearchBarView};
 use crate::render::tab_bar::{self, Activity, TabBar, TabBarHit, TabBarLayout, TabLook};
 use crate::render::text::{CellMetrics, FontFamilies, TextRendererState};
 use crate::render::window_buttons::{self, ButtonsLayout, ButtonsState, WindowButton, WindowButtons};
-use crate::theme::{Source, Theme, Themes};
+use crate::theme::wallpaper::Backdrop;
+use crate::theme::{Source, TerminalColors, Theme, Themes};
 use crate::ui::theme::FontFace;
 use crate::blur::Blur;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -142,6 +143,11 @@ pub enum UserEvent {
     /// The desktop's theme changed: COSMIC's (`theme::cosmic::watch`) or
     /// Windows' mode or accent colour (`theme::windows::watch`).
     DesktopThemeChanged,
+    /// COSMIC shows another wallpaper (`theme::wallpaper::watch`).
+    WallpaperChanged,
+    /// How bright the wallpaper is, as looked at when asked for the
+    /// `asked`th time (`AppState::measure_wallpaper`).
+    Wallpaper { asked: u64, backdrop: Option<Backdrop> },
     /// A pane's shell said something about itself (`terminal::integration`).
     Shell(usize, ShellEvent),
     /// A files tab's SFTP session has something new to show.
@@ -781,6 +787,13 @@ struct AppState {
     /// The line between two panes is under the mouse: it can be dragged.
     divider_hovered: Option<Axis>,
     palette: Palette,
+    /// How bright COSMIC's wallpaper gets behind the window, for keeping
+    /// text readable over it (`adapts_to_wallpaper`); `None` until looked
+    /// at, and again once it changed while nobody needed it.
+    backdrop: Option<Backdrop>,
+    /// How often the wallpaper was asked to be looked at; an answer to an
+    /// earlier ask is out of date.
+    backdrop_asked: u64,
     /// Every theme to pick from, and the one in use (`config.theme`).
     themes: Themes,
     theme: Theme,
@@ -998,6 +1011,8 @@ impl AppState {
             bar_press: None,
             divider_hovered: None,
             palette,
+            backdrop: None,
+            backdrop_asked: 0,
             themes,
             theme,
             fonts,
@@ -1074,6 +1089,9 @@ impl AppState {
             let _ = proxy.send_event(UserEvent::DesktopThemeChanged);
         });
         let proxy = state.proxy.clone();
+        crate::theme::wallpaper::watch(move || drop(proxy.send_event(UserEvent::WallpaperChanged)));
+        state.follow_wallpaper(false);
+        let proxy = state.proxy.clone();
         crate::theme::windows::watch(move || drop(proxy.send_event(UserEvent::DesktopThemeChanged)));
         // The very first tab failing to spawn means we can't do anything
         // useful at all -- that's the same "just crash" behaviour the
@@ -1135,9 +1153,56 @@ impl AppState {
             if theme.is_none() {
                 log::warn!("host {name:?}: unknown theme {theme_name:?}, using the window's");
             }
-            theme.map(|theme| Box::new(Palette::new(&theme.terminal)))
+            theme.map(|theme| Box::new(self.palette_for(&theme.terminal)))
         });
         PaneLook { accent: color, palette }
+    }
+
+    /// The console palette for `colors`: over the wallpaper, as long as
+    /// text follows it.
+    fn palette_for(&self, colors: &TerminalColors) -> Palette {
+        let mut palette = Palette::new(colors);
+        if let Some(backdrop) = self.backdrop.filter(|_| self.adapts_to_wallpaper()) {
+            palette.over_wallpaper(&backdrop, self.opacity());
+        }
+        palette
+    }
+
+    /// Whether text keeps readable over the wallpaper right now: asked
+    /// for, and the window see-through.
+    fn adapts_to_wallpaper(&self) -> bool {
+        cfg!(not(windows)) && self.config.adapt_to_wallpaper && self.opacity() < 1.0
+    }
+
+    /// The wallpaper `changed`, or whether text follows it may have: look
+    /// at it if that's needed, forget what it looked like if it's out of
+    /// date.
+    fn follow_wallpaper(&mut self, changed: bool) {
+        if !self.adapts_to_wallpaper() {
+            if changed {
+                self.backdrop = None;
+            }
+            return;
+        }
+        if changed || self.backdrop.is_none() {
+            self.measure_wallpaper();
+        }
+    }
+
+    /// Look at the wallpaper in a thread -- a big picture takes a moment to
+    /// decode -- for `UserEvent::Wallpaper`.
+    fn measure_wallpaper(&mut self) {
+        self.backdrop_asked += 1;
+        let (asked, proxy) = (self.backdrop_asked, self.proxy.clone());
+        let spawned = std::thread::Builder::new().name("wallpaper".into()).spawn(move || {
+            let started = Instant::now();
+            let backdrop = crate::theme::wallpaper::measure(&crate::theme::wallpaper::current());
+            log::debug!("wallpaper {backdrop:?}, looked at in {:?}", started.elapsed());
+            let _ = proxy.send_event(UserEvent::Wallpaper { asked, backdrop });
+        });
+        if let Err(err) = spawned {
+            log::warn!("can't look at the wallpaper: {err}");
+        }
     }
 
     /// Open a tab that connects to `target` over SSH and switch to it.
@@ -4709,7 +4774,7 @@ impl AppState {
     /// the grid's cache, since their colors are part of its key.
     fn apply_theme(&mut self) {
         self.theme = self.themes.get(self.config.theme.as_deref()).clone();
-        self.palette = Palette::new(&self.theme.terminal);
+        self.palette = self.palette_for(&self.theme.terminal);
         self.tab_bar = self.new_tab_bar();
         self.window_buttons.set_colors(self.theme.source == Source::Cosmic, &self.theme.ui, self.ui_opacity());
         self.search_bar = SearchBar::new(self.theme.ui);
@@ -4870,7 +4935,14 @@ impl AppState {
                 }
                 _ => self.session_changed(),
             },
-            Setting::Opacity(_) | Setting::Blur(_) => self.apply_transparency(),
+            Setting::Opacity(_) | Setting::Blur(_) => {
+                self.apply_transparency();
+                self.follow_wallpaper(false);
+            }
+            Setting::AdaptToWallpaper(_) => {
+                self.follow_wallpaper(false);
+                self.apply_theme();
+            }
             Setting::UiOpacity(_) => self.apply_theme(),
             // Only once let go: dragging down and back up would have
             // dropped the oldest lines on the way.
@@ -4954,11 +5026,11 @@ impl AppState {
         palette: &Palette,
     ) {
         let rgb = |c: Rgb| glyphon::Color::rgb(c.r, c.g, c.b);
-        let red = rgb(palette.named(NamedColor::Red));
-        let weak = rgb(crate::theme::mix(
-            palette.named(NamedColor::Foreground),
-            palette.named(NamedColor::Background),
-            0.45,
+        // On the background, like the text around them.
+        let red = rgb(palette.readable(palette.named(NamedColor::Red), false));
+        let weak = rgb(palette.readable(
+            crate::theme::mix(palette.named(NamedColor::Foreground), palette.named(NamedColor::Background), 0.45),
+            true,
         ));
         let cell = geometry.cell;
         for &(row, finished) in prompts {
@@ -6021,6 +6093,19 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Terminal(pane_id, term_event) => (pane_id, term_event),
             UserEvent::SplashReady(frames) => {
                 state.start_splash(frames);
+                return;
+            }
+            UserEvent::WallpaperChanged => {
+                state.follow_wallpaper(true);
+                return;
+            }
+            UserEvent::Wallpaper { asked, backdrop } => {
+                // Only the latest look; it may come after text stopped
+                // following the wallpaper -- then it's just kept.
+                if asked == state.backdrop_asked {
+                    state.backdrop = backdrop;
+                    state.apply_theme();
+                }
                 return;
             }
             UserEvent::DesktopThemeChanged => {

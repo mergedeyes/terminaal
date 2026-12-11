@@ -36,6 +36,7 @@ and keeps your comments and formatting. A missing file means defaults.
 | `opacity` | `1.0` | `0.2`–`1.0`; below 1 the window is see-through (Wayland only) |
 | `ui_opacity` | theme's, else `0.85` | `0.2`–`1.0`; how opaque tab bar, sidebar and settings are in a see-through window, never below `opacity` |
 | `blur` | `true` | Blur what's behind a see-through window |
+| `adapt_to_wallpaper` | `true` | Linux, COSMIC: in a see-through window, text a bright wallpaper would wash out gets lighter (darker with a light theme), just enough to stay readable. See [Appearance](appearance.md#translucency) |
 | `cursor_blink` | `true` | |
 | `cursor_blink_interval_ms` | `600` | |
 
