@@ -939,14 +939,28 @@ mod tests {
         std::env::temp_dir().join(format!("tf-{}-{name}", std::process::id()))
     }
 
+    /// A free port the system never hands out by itself: below where it
+    /// picks ports for `bind(…:0)` and outgoing connections (Linux from
+    /// 32768, Windows from 49152). A port taken that way can go to another
+    /// test running alongside the moment it's let go -- this one stays free
+    /// while a test closes and reopens it. Starts at a place of its own for
+    /// each process, and skips `except` and ports something else uses.
+    fn quiet_port(except: u16) -> u16 {
+        let start = 20_000 + (std::process::id() % 8_000) as u16;
+        (start..30_000)
+            .chain(20_000..start)
+            .find(|&port| port != except && TcpListener::bind(("127.0.0.1", port)).is_ok())
+            .expect("a free port below 30000")
+    }
+
     /// Local forwards pause (the port is free again), start again, and a
     /// failed one comes up on retry once its port is free. No server
     /// needed: only remote forwards talk to the session.
     #[test]
     fn local_forwards_pause_start_and_retry() {
         let session = Session::new().unwrap();
-        let free_port = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let (a, b) = (free_port(), free_port());
+        let a = quiet_port(0);
+        let b = quiet_port(a);
         let blocker = TcpListener::bind(("127.0.0.1", b)).unwrap();
         let forward = |port: u16| Forward::parse(&format!("127.0.0.1:{port} localhost:80"), super::super::options::ForwardKind::Local).unwrap();
         let (mut forwards, report) = Forwards::start(&session, &[forward(a), forward(b)]);
