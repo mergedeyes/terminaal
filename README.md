@@ -19,7 +19,7 @@
 </p>
 
 ---
-
+[![terminaal](https://readme.cards/c/Ye8F4RU8twz4.svg)](https://readme.cards)
 Terminaal combines an everyday terminal with Termius-style host management, in
 the spirit of Tabby/Terminus. Open local shells and SSH sessions side by side in
 tabs and split panes, keep your hosts, logins and keys in a sidebar, work with a
