@@ -26,6 +26,8 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, Wind
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey};
 #[cfg(unix)]
+use winit::platform::startup_notify::{EventLoopExtStartupNotify, WindowAttributesExtStartupNotify, reset_activation_token_env};
+#[cfg(unix)]
 use winit::platform::wayland::WindowAttributesExtWayland;
 #[cfg(unix)]
 use winit::platform::x11::WindowAttributesExtX11;
@@ -5837,6 +5839,15 @@ impl ApplicationHandler<UserEvent> for App {
         if self.state.is_some() {
             return;
         }
+        // What started Terminaal (launcher, dock) hands it a token that says
+        // the user asked for this window; the window passes it on to get the
+        // focus. It's good for one window: gone from the environment, so
+        // nothing Terminaal starts (`xdg-open`, the editor) takes it for its
+        // own.
+        #[cfg(unix)]
+        let token = event_loop.read_token_from_env();
+        #[cfg(unix)]
+        reset_activation_token_env();
         let quake = self.quake.take().map(|toggle| {
             let proxy = self.proxy.clone();
             toggle.listen(move || drop(proxy.send_event(UserEvent::QuakeToggle)));
@@ -5877,6 +5888,11 @@ impl ApplicationHandler<UserEvent> for App {
         let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
         #[cfg(unix)]
         let attrs = WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID);
+        #[cfg(unix)]
+        let attrs = match token {
+            Some(token) => attrs.with_activation_token(token),
+            None => attrs,
+        };
         // Without a layer shell the drop-down window can only ask: on top,
         // along the top edge (X11 takes that, Wayland places it itself).
         let attrs = match quake.and_then(|()| event_loop.primary_monitor()) {
